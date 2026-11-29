@@ -1,0 +1,1342 @@
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/prism_ui.dart';
+import 'package:prism_ui/shapes/shapes.dart';
+
+import 'format.dart';
+import 'glyphs.dart';
+
+/// Shared spacing scale used across all Driftless views (4 / 8 / 12 / 16 / 24).
+abstract final class AppSpacing {
+  static const double xs = 4;
+  static const double sm = 8;
+  static const double md = 12;
+  static const double lg = 16;
+  static const double xl = 24;
+}
+
+enum StatusTone { idle, waiting, active, error }
+
+enum ChipTone { neutral, accent, success, warning, error }
+
+(Color fill, Color foreground, Color dot) _chipColors(
+  BuildContext context,
+  ChipTone tone,
+) {
+  final cs = context.colorScheme;
+  return switch (tone) {
+    ChipTone.neutral => (
+      context.raisedSurfaceLevel.colorOf(cs),
+      cs.onSurfaceVariant,
+      cs.outline,
+    ),
+    ChipTone.accent => (cs.primaryContainer, cs.onPrimaryContainer, cs.primary),
+    ChipTone.success => (
+      cs.successContainer,
+      cs.onSuccessContainer,
+      cs.success,
+    ),
+    ChipTone.warning => (
+      cs.warningContainer,
+      cs.onWarningContainer,
+      cs.warning,
+    ),
+    ChipTone.error => (cs.errorContainer, cs.onErrorContainer, cs.error),
+  };
+}
+
+/// Unified pill chip across Driftless (neutral / accent / success / warning /
+/// error), supporting optional status dot, glyph, and accessible press target.
+class DriftlessChip extends StatelessWidget {
+  const DriftlessChip({
+    super.key,
+    required this.label,
+    this.tone = ChipTone.neutral,
+    this.glyph,
+    this.glyphFilled = false,
+    this.showDot = false,
+    this.onPressed,
+    this.tapTarget = Size.zero,
+  });
+
+  final String label;
+  final ChipTone tone;
+  final Glyph? glyph;
+  final bool glyphFilled;
+  final bool showDot;
+  final VoidCallback? onPressed;
+  final Size tapTarget;
+
+  static const _padding = EdgeInsets.symmetric(
+    horizontal: AppSpacing.md - 2,
+    vertical: AppSpacing.xs,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final (fill, fg, dot) = _chipColors(context, tone);
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: AppSpacing.xs + 2,
+      children: [
+        if (showDot)
+          DecoratedBox(
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+            child: const SizedBox.square(dimension: 6),
+          ),
+        if (glyph case final icon?)
+          GlyphIcon(icon, size: 12, fill: glyphFilled ? 1 : 0, color: fg),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: DriftlessFormat.tabular(
+              AppTextStyle.caption1
+                  .of(context, emphasized: true)
+                  .copyWith(color: fg),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    if (onPressed case final tap?) {
+      return ElasticPress(
+        maxGrowth: 2,
+        child: PressSurface(
+          fill: fill,
+          shape: AppShape.full,
+          inkColor: fg,
+          padding: _padding,
+          tapTarget: tapTarget,
+          onPressed: tap,
+          child: content,
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: ShapeDecoration(color: fill, shape: AppShape.full),
+      child: Padding(padding: _padding, child: content),
+    );
+  }
+}
+
+/// Compact status pill with leading indicator dot, built on [DriftlessChip].
+class StatusPill extends StatelessWidget {
+  const StatusPill({
+    super.key,
+    required this.label,
+    required this.tone,
+  });
+
+  final String label;
+  final StatusTone tone;
+
+  @override
+  Widget build(BuildContext context) {
+    final chipTone = switch (tone) {
+      StatusTone.idle => ChipTone.neutral,
+      StatusTone.waiting => ChipTone.warning,
+      StatusTone.active => ChipTone.success,
+      StatusTone.error => ChipTone.error,
+    };
+    return DriftlessChip(label: label, tone: chipTone, showDot: true);
+  }
+}
+
+/// Iconic M3E Scalloped Hero Start/Stop Button:
+/// Morphs smoothly between `cookie9Sided` (idle) and `cookie12Sided` (active)
+/// with gentle ambient glow, slow active rotation, and `ElasticPress` physics.
+class ScallopedHeroButton extends StatefulWidget {
+  const ScallopedHeroButton({
+    super.key,
+    required this.isRunning,
+    required this.busy,
+    required this.semanticLabel,
+    required this.onPressed,
+    this.size = 76,
+  });
+
+  final bool isRunning;
+  final bool busy;
+  final String semanticLabel;
+  final VoidCallback onPressed;
+  final double size;
+
+  @override
+  State<ScallopedHeroButton> createState() => _ScallopedHeroButtonState();
+}
+
+class _ScallopedHeroButtonState extends State<ScallopedHeroButton>
+    with TickerProviderStateMixin {
+  static final _morph = Morph(
+    MaterialShapes.cookie9Sided,
+    MaterialShapes.cookie12Sided,
+  );
+
+  late final AnimationController _morphController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 420),
+    value: widget.isRunning ? 1.0 : 0.0,
+  );
+  late final Animation<double> _morphCurve = CurvedAnimation(
+    parent: _morphController,
+    curve: Easing.emphasizedDecelerate,
+    reverseCurve: Easing.standard,
+  );
+
+  late final AnimationController _spinController = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 18),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isRunning) {
+      _spinController.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(ScallopedHeroButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isRunning != oldWidget.isRunning) {
+      if (widget.isRunning) {
+        _morphController.forward();
+        _spinController.repeat();
+      } else {
+        _morphController.reverse();
+        _spinController.stop();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _morphController.dispose();
+    _spinController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final disableMotion = context.disableAnimations;
+    final fillColor = cs.primary;
+    final iconColor = cs.onPrimary;
+    final glowColor = widget.isRunning
+        ? cs.primary.withValues(
+            alpha: cs.brightness == Brightness.dark ? 0.34 : 0.22,
+          )
+        : cs.primary.withValues(
+            alpha: cs.brightness == Brightness.dark ? 0.14 : 0.08,
+          );
+
+    return Semantics(
+      button: true,
+      enabled: !widget.busy,
+      label: widget.semanticLabel,
+      child: ElasticPress(
+        enabled: !widget.busy,
+        maxGrowth: 10,
+        child: ElasticHover(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.busy ? null : widget.onPressed,
+            child: MouseRegion(
+              cursor: widget.busy
+                  ? SystemMouseCursors.basic
+                  : SystemMouseCursors.click,
+              child: SizedBox.square(
+                dimension: widget.size,
+                child: Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 320),
+                      curve: Easing.standard,
+                      width: widget.size * (widget.isRunning ? 0.96 : 0.82),
+                      height: widget.size * (widget.isRunning ? 0.96 : 0.82),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: glowColor,
+                            blurRadius: widget.isRunning ? 24 : 14,
+                            spreadRadius: widget.isRunning ? 3 : 0,
+                          ),
+                        ],
+                      ),
+                    ),
+                    RepaintBoundary(
+                      child: AnimatedBuilder(
+                        animation: Listenable.merge([
+                          _morphCurve,
+                          _spinController,
+                        ]),
+                        builder: (context, _) {
+                          final angle = disableMotion
+                              ? 0.0
+                              : _spinController.value * math.pi * 2;
+                          return CustomPaint(
+                            size: Size.square(widget.size),
+                            painter: _ScallopedPolygonPainter(
+                              morph: _morph,
+                              progress: _morphCurve.value,
+                              rotation: angle,
+                              color: fillColor,
+                              highlight: Colors.white.withValues(
+                                alpha: cs.brightness == Brightness.dark
+                                    ? 0.14
+                                    : 0.22,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      switchInCurve: Easing.emphasizedDecelerate,
+                      switchOutCurve: Easing.standardAccelerate,
+                      layoutBuilder: (currentChild, previousChildren) {
+                        final seenKeys = <Key?>{currentChild?.key};
+                        final dedupedPrevious = <Widget>[];
+                        for (final child in previousChildren.reversed) {
+                          if (seenKeys.add(child.key)) {
+                            dedupedPrevious.add(child);
+                          }
+                        }
+                        return Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            ...dedupedPrevious.reversed,
+                            ?currentChild,
+                          ],
+                        );
+                      },
+                      child: widget.busy
+                          ? ActivityIndicator(
+                              key: const ValueKey('busy'),
+                              size: 26,
+                              color: iconColor,
+                            )
+                          : GlyphIcon(
+                              widget.isRunning
+                                  ? DriftlessGlyphs.stop
+                                  : DriftlessGlyphs.play,
+                              key: ValueKey(widget.isRunning),
+                              fill: 1,
+                              size: 28,
+                              color: iconColor,
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ScallopedPolygonPainter extends CustomPainter {
+  const _ScallopedPolygonPainter({
+    required this.morph,
+    required this.progress,
+    required this.rotation,
+    required this.color,
+    required this.highlight,
+  });
+
+  final Morph morph;
+  final double progress;
+  final double rotation;
+  final Color color;
+  final Color highlight;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final unitPath = morph.toPath(progress: progress.clamp(0.0, 1.0));
+    final matrix = Matrix4.diagonal3Values(size.width, size.height, 1.0);
+    final scaled = unitPath.transform(matrix.storage);
+
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.rotate(rotation);
+    canvas.translate(-size.width / 2, -size.height / 2);
+
+    final fillPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    canvas.drawPath(scaled, fillPaint);
+
+    final rimPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [highlight, const Color(0x00FFFFFF)],
+      ).createShader(Offset.zero & size)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    canvas.drawPath(scaled, rimPaint);
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_ScallopedPolygonPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.rotation != rotation ||
+      oldDelegate.color != color ||
+      oldDelegate.highlight != highlight;
+}
+
+/// Soft tonal right-side wave backdrop inside the Hero Status Card.
+class HeroStatusBackdrop extends StatelessWidget {
+  const HeroStatusBackdrop({
+    super.key,
+    required this.active,
+    required this.child,
+  });
+
+  final bool active;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final dark = cs.brightness == Brightness.dark;
+    return ClipRSuperellipse(
+      borderRadius: AppRadius.xl,
+      child: Stack(
+        fit: StackFit.passthrough,
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _HeroWavePainter(
+                accent: cs.primary,
+                container: cs.primaryContainer,
+                active: active,
+                dark: dark,
+              ),
+            ),
+          ),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _HeroWavePainter extends CustomPainter {
+  const _HeroWavePainter({
+    required this.accent,
+    required this.container,
+    required this.active,
+    required this.dark,
+  });
+
+  final Color accent;
+  final Color container;
+  final bool active;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+
+    final center = Offset(size.width * 0.85, size.height * 0.50);
+    final radius = math.max(size.width * 0.52, size.height * 1.1);
+    final auraAlpha = active ? (dark ? 0.22 : 0.14) : (dark ? 0.10 : 0.07);
+    final auraPaint = Paint()
+      ..shader = RadialGradient(
+        center: Alignment.center,
+        radius: 0.72,
+        colors: [
+          accent.withValues(alpha: auraAlpha),
+          container.withValues(alpha: auraAlpha * 0.45),
+          const Color(0x00000000),
+        ],
+      ).createShader(Rect.fromCircle(center: center, radius: radius));
+    canvas.drawRect(Offset.zero & size, auraPaint);
+
+    final wavePath = Path()
+      ..moveTo(size.width * 0.36, size.height)
+      ..cubicTo(
+        size.width * 0.54,
+        size.height * 0.64,
+        size.width * 0.74,
+        size.height * 0.84,
+        size.width,
+        size.height * 0.24,
+      )
+      ..lineTo(size.width, size.height)
+      ..close();
+
+    final waveAlpha = active ? (dark ? 0.12 : 0.10) : (dark ? 0.06 : 0.05);
+    canvas.drawPath(
+      wavePath,
+      Paint()..color = accent.withValues(alpha: waveAlpha),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_HeroWavePainter oldDelegate) =>
+      oldDelegate.accent != accent ||
+      oldDelegate.container != container ||
+      oldDelegate.active != active ||
+      oldDelegate.dark != dark;
+}
+
+/// Cross-fades smoothly between a pulsing skeleton placeholder and live content
+/// without changing the slot's layout size.
+class SkeletonSwap extends StatelessWidget {
+  const SkeletonSwap({
+    super.key,
+    required this.loading,
+    required this.skeleton,
+    required this.child,
+    this.alignment = Alignment.centerLeft,
+  });
+
+  final bool loading;
+  final Widget skeleton;
+  final Widget child;
+  final AlignmentGeometry alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = context.disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: Easing.emphasizedDecelerate,
+      switchOutCurve: Easing.standardAccelerate,
+      layoutBuilder: (currentChild, previousChildren) {
+        final seenKeys = <Key?>{currentChild?.key};
+        final dedupedPrevious = <Widget>[];
+        for (final child in previousChildren.reversed) {
+          if (seenKeys.add(child.key)) {
+            dedupedPrevious.add(child);
+          }
+        }
+        return Stack(
+          alignment: alignment,
+          children: [
+            ...dedupedPrevious.reversed,
+            ?currentChild,
+          ],
+        );
+      },
+      child: KeyedSubtree(
+        key: ValueKey(loading),
+        child: loading ? skeleton : child,
+      ),
+    );
+  }
+}
+
+/// Live Sparkline telemetry card with flush `LineChart` and fixed vertical slots.
+class SparklineCard extends StatelessWidget {
+  const SparklineCard({
+    super.key,
+    required this.title,
+    required this.glyph,
+    required this.value,
+    required this.unit,
+    required this.subtitle,
+    required this.values,
+    required this.revision,
+    required this.capacity,
+    required this.minScale,
+    required this.chartColor,
+    required this.active,
+    this.loading = false,
+    this.skeletonValueWidth = 76,
+    this.skeletonSubtitleWidth = 128,
+  });
+
+  final String title;
+  final Glyph glyph;
+  final String value;
+  final String unit;
+  final String subtitle;
+  final List<double> values;
+  final int revision;
+  final int capacity;
+  final double minScale;
+  final Color chartColor;
+  final bool active;
+  final bool loading;
+  final double skeletonValueWidth;
+  final double skeletonSubtitleWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final valueColor = active ? cs.onSurface : cs.onSurfaceVariant;
+    final valueStyle = DriftlessFormat.tabular(
+      AppTextStyle.title1
+          .of(context, emphasized: true)
+          .copyWith(color: valueColor, letterSpacing: -0.6),
+    );
+    final subtitleStyle = DriftlessFormat.tabular(
+      AppTextStyle.caption1.of(context).copyWith(color: cs.onSurfaceVariant),
+    );
+    final valueSlotHeight = textScaler.scale(AppTextStyle.title1.leading);
+    final subtitleSlotHeight = textScaler.scale(AppTextStyle.caption1.leading);
+
+    return Card(
+      inert: true,
+      radius: AppCorner.xl,
+      child: ClipRSuperellipse(
+        borderRadius: AppRadius.xl,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.lg,
+                AppSpacing.lg,
+                AppSpacing.sm,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    spacing: AppSpacing.sm,
+                    children: [
+                      GlyphIcon(glyph, size: 16, color: chartColor),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.footnote
+                              .of(context, emphasized: true)
+                              .copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  SizedBox(
+                    height: valueSlotHeight,
+                    width: double.infinity,
+                    child: SkeletonSwap(
+                      loading: loading,
+                      alignment: Alignment.centerLeft,
+                      skeleton: Align(
+                        alignment: Alignment.centerLeft,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: skeletonValueWidth,
+                          ),
+                          child: SkeletonText(
+                            width: double.infinity,
+                            style: valueStyle,
+                          ),
+                        ),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(value, maxLines: 1, style: valueStyle),
+                            if (unit.isNotEmpty) ...[
+                              const SizedBox(width: AppSpacing.xs),
+                              Text(
+                                unit,
+                                style: DriftlessFormat.tabular(
+                                  AppTextStyle.footnote
+                                      .of(context, emphasized: true)
+                                      .copyWith(color: cs.onSurfaceVariant),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  SizedBox(
+                    height: subtitleSlotHeight,
+                    width: double.infinity,
+                    child: SkeletonSwap(
+                      loading: loading,
+                      alignment: Alignment.centerLeft,
+                      skeleton: Align(
+                        alignment: Alignment.centerLeft,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: skeletonSubtitleWidth,
+                          ),
+                          child: SkeletonText(
+                            width: double.infinity,
+                            style: subtitleStyle,
+                          ),
+                        ),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          subtitle,
+                          maxLines: 1,
+                          style: subtitleStyle,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 52,
+              child: LineChart(
+                values: values,
+                revision: revision,
+                capacity: capacity,
+                minScale: minScale,
+                color: active ? chartColor : chartColor.opacity38,
+                baselineRatio: 0.90,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Superellipse grouped section card with optional `InfoHeader`.
+class SectionCard extends StatelessWidget {
+  const SectionCard({
+    super.key,
+    this.info,
+    this.actions,
+    this.padding = EdgeInsets.zero,
+    required this.child,
+  });
+
+  final Info? info;
+  final List<Widget>? actions;
+  final EdgeInsetsGeometry padding;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      inert: true,
+      radius: AppCorner.xl,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (info case final headerInfo?)
+            InfoHeader(
+              info: headerInfo,
+              actions: actions,
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.lg,
+                AppSpacing.lg,
+                AppSpacing.md,
+              ),
+            ),
+          Padding(padding: padding, child: child),
+        ],
+      ),
+    );
+  }
+}
+
+/// Fixed-height inset metric cell with optional skeleton placeholder.
+class MetricTile extends StatelessWidget {
+  const MetricTile({
+    super.key,
+    required this.label,
+    required this.value,
+    this.valueColor,
+    this.loading = false,
+    this.skeletonWidth = 64,
+  });
+
+  final String label;
+  final String value;
+  final Color? valueColor;
+  final bool loading;
+  final double skeletonWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final valueStyle = DriftlessFormat.tabular(
+      AppTextStyle.subheadline
+          .of(context, emphasized: true)
+          .copyWith(color: valueColor ?? cs.onSurface),
+    );
+    final valueSlotHeight = MediaQuery.textScalerOf(context)
+        .scale(AppTextStyle.subheadline.leading);
+
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: SurfaceLevel.block.colorOf(cs),
+        shape: AppShape.md,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.md,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            SizedBox(
+              height: valueSlotHeight,
+              width: double.infinity,
+              child: SkeletonSwap(
+                loading: loading,
+                alignment: Alignment.centerLeft,
+                skeleton: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: skeletonWidth),
+                    child: SkeletonText(
+                      width: double.infinity,
+                      style: valueStyle,
+                    ),
+                  ),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(value, maxLines: 1, style: valueStyle),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact key-value row for secondary diagnostics and detail lists.
+class KeyValueRow extends StatelessWidget {
+  const KeyValueRow({
+    super.key,
+    required this.label,
+    this.value = '',
+    this.trailing,
+    this.valueColor,
+    this.mono = false,
+    this.loading = false,
+    this.skeletonWidth = 72,
+  });
+
+  final String label;
+  final String value;
+  final Widget? trailing;
+  final Color? valueColor;
+  final bool mono;
+  final bool loading;
+  final double skeletonWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final baseValueStyle = AppTextStyle.footnote
+        .of(context, emphasized: true)
+        .copyWith(color: valueColor ?? cs.onSurface);
+    final valueStyle = mono
+        ? DriftlessFormat.mono(baseValueStyle)
+        : DriftlessFormat.tabular(baseValueStyle);
+    final valueSlotHeight = MediaQuery.textScalerOf(context)
+        .scale(AppTextStyle.footnote.leading);
+
+    final Widget rightContent;
+    if (trailing case final customTrailing?) {
+      rightContent = Align(
+        alignment: Alignment.centerRight,
+        child: value.isEmpty
+            ? customTrailing
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppSpacing.sm,
+                children: [
+                  Flexible(
+                    child: Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: valueStyle,
+                    ),
+                  ),
+                  customTrailing,
+                ],
+              ),
+      );
+    } else {
+      rightContent = SizedBox(
+        height: valueSlotHeight,
+        child: SkeletonSwap(
+          loading: loading,
+          alignment: Alignment.centerRight,
+          skeleton: Align(
+            alignment: Alignment.centerRight,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: skeletonWidth),
+              child: SkeletonText(width: double.infinity, style: valueStyle),
+            ),
+          ),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: valueStyle,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+      child: Row(
+        spacing: AppSpacing.md,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            style: AppTextStyle.footnote
+                .of(context)
+                .copyWith(color: cs.onSurfaceVariant),
+          ),
+          Expanded(child: rightContent),
+        ],
+      ),
+    );
+  }
+}
+
+/// Unified segmented control matching `prism_ui`'s [SegmentedControl] geometry,
+/// expressing a locked/disabled state via semantic surface and text colors
+/// rather than [Opacity].
+class DriftlessSegmentedControl<T> extends StatelessWidget {
+  const DriftlessSegmentedControl({
+    super.key,
+    required this.segments,
+    required this.value,
+    required this.onChanged,
+    this.enabled = true,
+  });
+
+  static const double _height = 44;
+  static const double _inset = 4;
+
+  final List<(T, String)> segments;
+  final T value;
+  final ValueChanged<T> onChanged;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    if (enabled) {
+      return SegmentedControl<T>(
+        segments: segments,
+        value: value,
+        onChanged: onChanged,
+      );
+    }
+
+    final cs = context.colorScheme;
+    final count = segments.length;
+    final index = segments.indexWhere((segment) => segment.$1 == value);
+
+    return Semantics(
+      enabled: false,
+      child: Container(
+        height: _height,
+        padding: const EdgeInsets.all(_inset),
+        decoration: ShapeDecoration(
+          color: context.raisedSurfaceLevel.colorOf(cs),
+          shape: AppShape.full,
+        ),
+        child: Stack(
+          children: [
+            if (index >= 0)
+              Align(
+                alignment: AlignmentDirectional(
+                  count == 1 ? 0 : index * 2 / (count - 1) - 1,
+                  0,
+                ),
+                child: FractionallySizedBox(
+                  widthFactor: 1 / count,
+                  heightFactor: 1,
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: SurfaceLevel.inset.colorOf(cs),
+                      shape: AppShape.full,
+                    ),
+                  ),
+                ),
+              ),
+            Row(
+              children: [
+                for (final (option, label) in segments)
+                  Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                        ),
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.subheadline
+                              .of(context, emphasized: option == value)
+                              .copyWith(
+                                color: option == value
+                                    ? cs.onSurfaceVariant
+                                    : cs.onSurfaceVariant.opacity60,
+                              ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Solid-to-transparent page-surface backdrop behind a floating [AppBar].
+/// Keeps scrolled content from showing through page titles while easing out
+/// cleanly across the top content gap.
+class FloatingBarScrim extends StatelessWidget {
+  const FloatingBarScrim({
+    super.key,
+    required this.child,
+    this.overhang = 12,
+  });
+
+  final Widget child;
+  final double overhang;
+
+  static const _fadeSteps = 8;
+
+  Gradient _scrimOf(Color pageColor, double height) {
+    final solidEnd = ((height - overhang - 8) / height).clamp(0.0, 0.92);
+    final stops = <double>[0.0];
+    final colors = <Color>[pageColor];
+    for (var i = 0; i <= _fadeSteps; i++) {
+      final t = i / _fadeSteps;
+      stops.add(solidEnd + (1.0 - solidEnd) * t);
+      colors.add(
+        pageColor.withValues(alpha: 1.0 - Curves.easeInOut.transform(t)),
+      );
+    }
+    return LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      stops: stops,
+      colors: colors,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pageColor = SurfaceLevel.page.colorOf(context.colorScheme);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: -overhang,
+          child: IgnorePointer(
+            child: LayoutBuilder(
+              builder: (_, constraints) {
+                final height = constraints.maxHeight;
+                if (height <= 0) return const SizedBox.shrink();
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: _scrimOf(pageColor, height),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
+/// Floating overlay banner for persistent error/warning notices that never
+/// shift the underlying page layout.
+class FloatingNoticeBanner extends StatelessWidget {
+  const FloatingNoticeBanner({
+    super.key,
+    required this.message,
+    this.onDismiss,
+    this.warning = false,
+  });
+
+  final String message;
+  final VoidCallback? onDismiss;
+  final bool warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final fill = warning ? cs.warningContainer : cs.errorContainer;
+    final foreground = warning ? cs.onWarningContainer : cs.onErrorContainer;
+    final dotColor = warning ? cs.warning : cs.error;
+
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.sm,
+          onDismiss != null ? AppSpacing.sm : AppSpacing.lg,
+          AppSpacing.sm,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          spacing: AppSpacing.md,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+              child: const SizedBox.square(dimension: 8),
+            ),
+            Expanded(
+              child: Text(
+                message,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.footnote
+                    .of(context, emphasized: true)
+                    .copyWith(color: foreground),
+              ),
+            ),
+            if (onDismiss case final dismiss?)
+              IconButton(
+                tooltip: UiLocalizations.of(context).close,
+                onPressed: dismiss,
+                iconSize: 16,
+                padding: const EdgeInsets.all(AppSpacing.sm),
+                style: ButtonStyle.from(
+                  foregroundColor: foreground,
+                  minimumSize: const Size.square(44),
+                ),
+                icon: const GlyphIcon(Glyphs.close, size: 16),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    if (LiquidGlassScope.of(context)) {
+      return LiquidGlass(
+        style: LiquidGlassStyle.banner(cs, fill: fill),
+        borderRadius: AppRadius.xl,
+        shadows: [
+          BoxShadow(
+            color: cs.shadow.withValues(alpha: 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+        child: SurfaceScope(
+          level: SurfaceLevel.floatingOf(cs),
+          child: content,
+        ),
+      );
+    }
+
+    return Surface(
+      color: fill,
+      shadowColor: cs.shadow.withValues(alpha: 0.45),
+      elevation: 3,
+      shape: AppShape.xl,
+      child: SurfaceScope(
+        level: SurfaceLevel.floatingOf(cs),
+        child: content,
+      ),
+    );
+  }
+}
+
+/// Inline connection or diagnostic notice (used on non-dashboard views).
+class InlineErrorCard extends StatelessWidget {
+  const InlineErrorCard({
+    super.key,
+    required this.message,
+    this.onDismiss,
+    this.warning = false,
+  });
+
+  final String message;
+  final VoidCallback? onDismiss;
+  final bool warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final foreground = warning ? cs.onWarningContainer : cs.onErrorContainer;
+    const padding = EdgeInsets.symmetric(
+      horizontal: AppSpacing.lg,
+      vertical: AppSpacing.md,
+    );
+    final content = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      spacing: AppSpacing.md,
+      children: [
+        Expanded(
+          child: Text(
+            message,
+            style: AppTextStyle.footnote
+                .of(context, emphasized: true)
+                .copyWith(color: foreground),
+          ),
+        ),
+        if (onDismiss case final dismiss?)
+          IconButton(
+            tooltip: UiLocalizations.of(context).close,
+            onPressed: dismiss,
+            iconSize: 16,
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            style: ButtonStyle.from(
+              foregroundColor: foreground,
+              minimumSize: const Size.square(44),
+            ),
+            icon: const GlyphIcon(Glyphs.close, size: 16),
+          ),
+      ],
+    );
+    return warning
+        ? DecoratedBox(
+            decoration: ShapeDecoration(
+              color: cs.warningContainer,
+              shape: AppShape.xl,
+            ),
+            child: Padding(padding: padding, child: content),
+          )
+        : Card(
+            inert: true,
+            isError: true,
+            radius: AppCorner.xl,
+            padding: padding,
+            child: content,
+          );
+  }
+}
+
+/// Hairline inset divider for separating rows inside a `SectionCard`.
+class CardRowDivider extends StatelessWidget {
+  const CardRowDivider({super.key, this.indent = AppSpacing.lg});
+
+  final double indent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: indent),
+      child: const Divider(height: 1, thickness: 0.6),
+    );
+  }
+}
+
+/// Compact single-line notice displayed on Android when output is routed over
+/// Bluetooth (A2DP / SCO / LE Audio).
+class BluetoothRouteWarningCard extends StatelessWidget {
+  const BluetoothRouteWarningCard({
+    super.key,
+    required this.routeName,
+  });
+
+  final String routeName;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: cs.warningContainer,
+        shape: AppShape.xl,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.lg,
+          vertical: AppSpacing.md,
+        ),
+        child: Row(
+          spacing: AppSpacing.md,
+          children: [
+            GlyphIcon(
+              DriftlessGlyphs.bluetooth,
+              size: 16,
+              color: cs.onWarningContainer,
+            ),
+            Expanded(
+              child: Text(
+                '蓝牙输出（$routeName）延迟较高',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.footnote
+                    .of(context, emphasized: true)
+                    .copyWith(color: cs.onWarningContainer),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

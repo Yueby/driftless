@@ -1,0 +1,1790 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/prism_ui.dart';
+
+import 'src/bridge.dart';
+import 'src/rust/api.dart';
+import 'src/ui/appearance_state.dart';
+import 'src/ui/appearance_view.dart';
+import 'src/ui/dashboard_view.dart';
+import 'src/ui/device_merge.dart';
+import 'src/ui/diagnostics_view.dart';
+import 'src/ui/format.dart';
+import 'src/ui/glyphs.dart';
+import 'src/ui/l10n.dart';
+import 'src/ui/settings_view.dart';
+import 'src/ui/widgets.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const DriftlessApp());
+}
+
+enum SettingsSubPage { appearance, diagnostics }
+
+class DriftlessApp extends StatefulWidget {
+  const DriftlessApp({super.key});
+
+  @override
+  State<DriftlessApp> createState() => _DriftlessAppState();
+}
+
+class _DriftlessAppState extends State<DriftlessApp>
+    with WidgetsBindingObserver {
+  bool _viewEmpty = false;
+  late final Future<void> _initFuture = _initializeApp();
+  AppearanceSettings _appearance = AppearanceSettings(
+    useDynamicColor: Platform.isAndroid,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncViewMetrics());
+    unawaited(_loadSystemAccentColor());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _viewEmpty = _hasEmptyView;
+  }
+
+  bool get _hasEmptyView {
+    final view = View.of(context);
+    return view.physicalSize.shortestSide < view.devicePixelRatio ||
+        view.physicalSize.shortestSide < 1;
+  }
+
+  void _syncViewMetrics() {
+    if (!mounted) return;
+    final empty = _hasEmptyView;
+    if (empty != _viewEmpty) setState(() => _viewEmpty = empty);
+  }
+
+  @override
+  void didChangeMetrics() => _syncViewMetrics();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _syncViewMetrics();
+  }
+
+  Future<void> _initializeApp() async {
+    await initializeBridge();
+    try {
+      final saved = getSettings();
+      if (mounted) {
+        setState(() {
+          _appearance = AppearanceSettings.fromFfi(
+            saved,
+            systemAccentColor: _appearance.systemAccentColor,
+            supportsDynamicColor: Platform.isAndroid,
+          );
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadSystemAccentColor() async {
+    final argb = await systemAccentColorValue();
+    if (argb == null || !mounted) return;
+    setState(() {
+      _appearance = _appearance.copyWith(systemAccentColor: Color(argb));
+    });
+  }
+
+  void _onAppearanceChanged(AppearanceSettings next) {
+    setState(() => _appearance = next);
+  }
+
+  // prism_ui snapshots the whole app (toImageSync) whenever the theme changes; with a zero-sized
+  // view (Android resuming, startup) that throws "Invalid image dimensions". So while the view is
+  // empty we keep serving the previous theme and apply the pending one once it has a size.
+  ThemeData? _lightTheme;
+  ThemeData? _darkTheme;
+  ThemeMode? _themeMode;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_viewEmpty || _lightTheme == null) {
+      final seed = _appearance.effectiveSeedColor;
+      _lightTheme = ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: seed,
+          brightness: Brightness.light,
+          style: _appearance.colorStyle,
+        ),
+      );
+      _darkTheme = ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: seed,
+          brightness: Brightness.dark,
+          style: _appearance.colorStyle,
+        ),
+      );
+      _themeMode = _appearance.themeMode;
+    }
+
+    return PrismApp(
+      title: 'Driftless',
+      debugShowCheckedModeBanner: false,
+      themeMode: _themeMode!,
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
+      liquidGlass: _viewEmpty ? null : _appearance.liquidGlass,
+      bannerTopInset: bannerBarClearance,
+      localizationsDelegates: const [
+        DriftlessUiLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
+      builder: (context, child) {
+        final size = MediaQuery.sizeOf(context);
+        return ViewScope(size: size, isMobile: size.width < 680, child: child!);
+      },
+      home: FutureBuilder<void>(
+        future: _initFuture,
+        builder: (context, status) {
+          if (status.connectionState == ConnectionState.done &&
+              !status.hasError) {
+            return DriftlessHomeScreen(
+              appearance: _appearance,
+              onAppearanceChanged: _onAppearanceChanged,
+            );
+          }
+          final cs = context.colorScheme;
+          return Surface(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: status.hasError
+                    ? ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: InlineErrorCard(
+                          message: '无法初始化音频引擎：${status.error}',
+                        ),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 14,
+                        children: [
+                          ActivityIndicator(size: 28, color: cs.primary),
+                          Text(
+                            '正在连接音频引擎…',
+                            style: AppTextStyle.subheadline
+                                .of(context)
+                                .copyWith(color: cs.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _DestinationMeta {
+  const _DestinationMeta({required this.label, required this.glyph});
+
+  final String label;
+  final Glyph glyph;
+}
+
+const _destinations = <_DestinationMeta>[
+  _DestinationMeta(label: '仪表盘', glyph: DriftlessGlyphs.dashboard),
+  _DestinationMeta(label: '设置', glyph: DriftlessGlyphs.settings),
+];
+
+class DriftlessHomeScreen extends StatefulWidget {
+  const DriftlessHomeScreen({
+    super.key,
+    required this.appearance,
+    required this.onAppearanceChanged,
+  });
+
+  final AppearanceSettings appearance;
+  final ValueChanged<AppearanceSettings> onAppearanceChanged;
+
+  @override
+  State<DriftlessHomeScreen> createState() => _DriftlessHomeScreenState();
+}
+
+class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
+  static const int _sparklineCapacity = 36;
+  static const int _sparklineTickStride = 5; // 5 * 50ms = 250ms per point
+
+  final bool _isAndroid = Platform.isAndroid;
+
+  // 2-tab top-level navigation: 0 = 仪表盘, 1 = 设置 (+ secondary sub-pages)
+  int _tabIndex = 0;
+  SettingsSubPage? _settingsSubPage;
+  bool _sidebarExpanded = true;
+
+  // ScaffoldBar notifiers
+  final _barNotifier = ValueNotifier<int>(0);
+  final _loadingNotifier = ValueNotifier<bool>(false);
+
+  // Shared 20 Hz engine telemetry polling (no StreamSink)
+  late final Timer _poller;
+  late final BigInt _instanceId;
+  late FfiEngineSnapshot _snapshot;
+
+  // Rolling 36-point sparkline histories
+  int _pollTicks = 0;
+  final List<double> _latencyHistory = List<double>.filled(
+    _sparklineCapacity,
+    0.0,
+    growable: true,
+  );
+  int _latencyRevision = 0;
+  final List<double> _levelHistory = List<double>.filled(
+    _sparklineCapacity,
+    0.0,
+    growable: true,
+  );
+  int _levelRevision = 0;
+
+  // Network & singleton metadata
+  int? _jniId;
+  List<String> _localIps = [];
+  String? _networkError;
+
+  // Persisted automation & multi-device preferences
+  final _deviceNameController = TextEditingController();
+  bool _autoConnectTrusted = false;
+  bool _autoStartReceiverOnLaunch = false;
+  bool _autoReconnect = true;
+  bool _muteLocalOnStream = false;
+  bool _closeToTray = true;
+  bool _launchAtStartup = false;
+  bool _pauseOnNoisy = true;
+  String? _preferredPeerPubkey;
+  String _multiDevicePolicy = 'reject_busy';
+  bool _autoConnectSuppressed = false;
+  bool _multiTrustedHintShown = false;
+
+  // Android Receiver state
+  final _receiverPort = TextEditingController(text: '19480');
+  double _targetBufferMs = 24.0;
+  bool _adaptiveJitter = true;
+  bool _receiverTryExclusive = false;
+
+  // Windows Sender state
+  SenderTarget? _lastTarget;
+  final _discoveryOrder = <({bool usb, String id}), int>{};
+  final _lastTrustedHosts = <String, String>{};
+  String _captureMode = 'process_loopback';
+  String _sampleFormat = 's24';
+  String _redundancyMode = 'auto';
+  List<FfiAudioEndpoint> _endpoints = [];
+  String? _selectedDeviceId;
+  bool _loadingEndpoints = false;
+  List<FfiDiscoveredReceiver> _discoveredReceivers = [];
+  List<FfiUsbDevice> _usbDevices = [];
+  String? _activeUsbSerial;
+  // adb only knows the hardware model; the name the user configured on the
+  // receiver arrives with the handshake, so remember it per adb serial.
+  final Map<String, String> _usbDeviceNames = {};
+
+  // Shared pairing & trust state
+  List<FfiTrustedPeer> _trustedPeers = [];
+  String _lastObservedState = '';
+  BigInt _lastPairedSeq = BigInt.zero;
+  BigInt? _lastPendingPairSeq;
+  _PairingRequestRoute? _pairingDialogRoute;
+
+  // Streaming action state
+  bool _streamBusy = false;
+  bool _busyStarting = false;
+  bool _cancellingPair = false;
+  bool _cancelledSenderStart = false;
+  ({String message, BannerLevel level})? _streamError;
+
+  // Diagnostics state
+  final _udpPort = TextEditingController(text: '19480');
+  bool _probeTryExclusive = false;
+  bool _audioProbeBusy = false;
+  String? _audioProbeError;
+  String? _udpMessage;
+
+  bool get _isReceiverRunning =>
+      _snapshot.state == 'ReceivingWaiting' ||
+      _snapshot.state == 'ReceivingStreaming';
+
+  bool get _isSenderReconnecting => _snapshot.state == 'Reconnecting';
+
+  bool get _isSenderRunning =>
+      _snapshot.state == 'Sending' || _snapshot.state == 'Reconnecting';
+
+  @override
+  void initState() {
+    super.initState();
+    _instanceId = engineInstanceId();
+    _hydratePersistedSettings();
+
+    _snapshot = getSnapshot();
+    _lastObservedState = _snapshot.state;
+    _lastPairedSeq = _snapshot.lastPairedPeer?.seq ?? BigInt.zero;
+    _syncLoadingBar();
+
+    // Sync live controls when attaching to an already-running headless engine
+    if (_isReceiverRunning) {
+      if (_snapshot.targetBufferMs > 0) {
+        _targetBufferMs = _snapshot.targetBufferMs;
+      }
+      _adaptiveJitter = _snapshot.adaptiveJitterEnabled;
+    }
+    if (_snapshot.bindAddr case final bind? when _isReceiverRunning) {
+      final idx = bind.lastIndexOf(':');
+      if (idx != -1 && idx + 1 < bind.length) {
+        final parsed = int.tryParse(bind.substring(idx + 1));
+        if (parsed != null && parsed > 0 && parsed <= 65535) {
+          _receiverPort.text = parsed.toString();
+        }
+      }
+    }
+
+    _refreshTrustedPeers(notify: false);
+
+    if (!_isAndroid) {
+      try {
+        initWindowsTray();
+      } catch (_) {}
+      try {
+        startDiscovery();
+      } catch (_) {}
+      _refreshDiscoveredReceivers(notify: false);
+      _refreshUsbDevices(notify: false);
+    }
+
+    _poller = Timer.periodic(const Duration(milliseconds: 50), _onPollTick);
+
+    unawaited(_loadNetworkDetails());
+    if (!_isAndroid) {
+      unawaited(_loadRenderEndpoints());
+    }
+
+    if (_isAndroid && _autoStartReceiverOnLaunch && !_isReceiverRunning) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_isReceiverRunning && !_streamBusy) {
+          unawaited(_toggleReceiver());
+        }
+      });
+    }
+  }
+
+  void _hydratePersistedSettings() {
+    try {
+      final saved = getSettings();
+      _deviceNameController.text = saved.deviceName;
+      _autoConnectTrusted = saved.autoConnectTrusted;
+      _autoStartReceiverOnLaunch = saved.autoStartReceiverOnLaunch;
+      _autoReconnect = saved.autoReconnect;
+      _muteLocalOnStream = saved.muteLocalOnStream;
+      _closeToTray = saved.closeToTray;
+      _launchAtStartup = saved.launchAtStartup;
+      _pauseOnNoisy = saved.pauseOnNoisy;
+      _preferredPeerPubkey =
+          (saved.preferredPeerPubkey != null &&
+              saved.preferredPeerPubkey!.isNotEmpty)
+          ? saved.preferredPeerPubkey
+          : null;
+      _multiDevicePolicy = saved.multiDevicePolicy.isNotEmpty
+          ? saved.multiDevicePolicy
+          : 'reject_busy';
+      if (saved.receiverPort >= 1 && saved.receiverPort <= 65535) {
+        _receiverPort.text = saved.receiverPort.toString();
+      }
+      if (saved.targetBufferMs > 0) {
+        _targetBufferMs = saved.targetBufferMs;
+      }
+      _adaptiveJitter = saved.adaptiveJitter;
+      _receiverTryExclusive = saved.tryExclusive;
+      if (saved.captureMode.isNotEmpty) {
+        _captureMode = saved.captureMode;
+      }
+      _selectedDeviceId = saved.selectedDeviceId;
+      if (saved.sampleFormat.isNotEmpty) {
+        _sampleFormat = saved.sampleFormat;
+      }
+      if (saved.redundancyMode.isNotEmpty) {
+        _redundancyMode = saved.redundancyMode;
+      }
+    } catch (_) {}
+    if (!_isAndroid) {
+      try {
+        _launchAtStartup = isLaunchAtStartupEnabled();
+      } catch (_) {}
+    }
+  }
+
+  void _persistSettings({AppearanceSettings? appearanceOverride}) {
+    try {
+      final parsedPort = int.tryParse(_receiverPort.text.trim());
+      final port =
+          (parsedPort != null && parsedPort >= 1 && parsedPort <= 65535)
+          ? parsedPort
+          : 19480;
+      final appearance = appearanceOverride ?? widget.appearance;
+      saveSettings(
+        settings: FfiAppSettings(
+          deviceName: _deviceNameController.text.trim(),
+          autoConnectTrusted: _autoConnectTrusted,
+          autoStartReceiverOnLaunch: _autoStartReceiverOnLaunch,
+          autoReconnect: _autoReconnect,
+          muteLocalOnStream: _muteLocalOnStream,
+          closeToTray: _closeToTray,
+          launchAtStartup: _launchAtStartup,
+          pauseOnNoisy: _pauseOnNoisy,
+          preferredPeerPubkey: _preferredPeerPubkey,
+          multiDevicePolicy: _multiDevicePolicy,
+          receiverPort: port,
+          targetBufferMs: _targetBufferMs,
+          adaptiveJitter: _adaptiveJitter,
+          tryExclusive: _receiverTryExclusive,
+          captureMode: _captureMode,
+          selectedDeviceId: _selectedDeviceId,
+          sampleFormat: _sampleFormat,
+          redundancyMode: _redundancyMode,
+          themeMode: appearance.themeModeKey,
+          useSystemAccent: appearance.useDynamicColor,
+          seedColorArgb: appearance.seedColorArgb,
+          colorStyle: appearance.colorStyleKey,
+          liquidGlassQuality: appearance.liquidGlassKey,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _poller.cancel();
+    _barNotifier.dispose();
+    _loadingNotifier.dispose();
+    _deviceNameController.dispose();
+    _receiverPort.dispose();
+    _udpPort.dispose();
+    super.dispose();
+  }
+
+  bool _refreshTrustedPeers({bool notify = true}) {
+    try {
+      final peers = listTrustedPeers();
+      if (listEquals(_trustedPeers, peers)) return false;
+      if (notify && mounted) {
+        setState(() => _trustedPeers = peers);
+      } else {
+        _trustedPeers = peers;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _refreshDiscoveredReceivers({bool notify = true}) {
+    if (_isAndroid) return false;
+    try {
+      final receivers = listDiscoveredReceivers();
+      for (final receiver in receivers) {
+        _discoveryOrder.putIfAbsent((
+          usb: false,
+          id: receiver.pubkeyB64,
+        ), () => _discoveryOrder.length);
+        if (receiver.trusted) {
+          _lastTrustedHosts[receiver.pubkeyB64] = receiver.host;
+        }
+      }
+      if (listEquals(_discoveredReceivers, receivers)) return false;
+      if (notify && mounted) {
+        setState(() => _discoveredReceivers = receivers);
+      } else {
+        _discoveredReceivers = receivers;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _refreshUsbDevices({bool notify = true}) {
+    if (_isAndroid) return false;
+    try {
+      final devices = listUsbDevices();
+      for (final device in devices) {
+        _discoveryOrder.putIfAbsent((
+          usb: true,
+          id: device.serial,
+        ), () => _discoveryOrder.length);
+      }
+      if (devices.length == _usbDevices.length &&
+          devices.indexed.every((item) {
+            final (index, device) = item;
+            final previous = _usbDevices[index];
+            return previous.serial == device.serial &&
+                previous.model == device.model &&
+                previous.state == device.state &&
+                listEquals(previous.lanIps, device.lanIps);
+          })) {
+        return false;
+      }
+      if (notify && mounted) {
+        setState(() => _usbDevices = devices);
+      } else {
+        _usbDevices = devices;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _syncLoadingBar({String? stateOverride}) {
+    final reconnecting = (stateOverride ?? _snapshot.state) == 'Reconnecting';
+    _loadingNotifier.value =
+        _streamBusy ||
+        _cancellingPair ||
+        _loadingEndpoints ||
+        _audioProbeBusy ||
+        reconnecting;
+  }
+
+  void _onPollTick(Timer _) {
+    final next = getSnapshot();
+    _pollTicks++;
+    if (_isAndroid) {
+      _syncPairingDialog(next.pendingPair);
+    }
+
+    var extraChanged = false;
+    final paired = next.lastPairedPeer;
+    if (_isAndroid && paired != null && paired.seq > _lastPairedSeq) {
+      _lastPairedSeq = paired.seq;
+      extraChanged = _refreshTrustedPeers(notify: false);
+      final name = paired.name.isNotEmpty ? paired.name : paired.host;
+      _showBanner('已与「$name」配对', level: BannerLevel.success);
+    }
+
+    final nextSenderActive =
+        next.state == 'Sending' || next.state == 'Reconnecting';
+    if (_activeUsbSerial != null &&
+        (!nextSenderActive || next.transportMode == 'udp')) {
+      final target = _lastTarget;
+      _activeUsbSerial = null;
+      extraChanged = true;
+      if (!_streamBusy && target is Usb) {
+        _autoConnectSuppressed = true;
+        _reportStreamError(
+          'USB 连接「${target.name}」已中断：${next.lastError ?? '请检查数据线与 USB 调试。'}',
+          level: BannerLevel.warning,
+        );
+      }
+    }
+
+    if (next.state != _lastObservedState) {
+      _lastObservedState = next.state;
+      _barNotifier.value++;
+      _syncLoadingBar(stateOverride: next.state);
+      if (_refreshTrustedPeers(notify: false)) {
+        extraChanged = true;
+      }
+      if (!_isAndroid && _refreshDiscoveredReceivers(notify: false)) {
+        extraChanged = true;
+      }
+    }
+
+    // 1 Hz Windows mDNS discovery refresh & trusted auto-connect check
+    if (!_isAndroid && _pollTicks % 20 == 0) {
+      if (_refreshDiscoveredReceivers(notify: false)) {
+        extraChanged = true;
+      }
+      if (_autoConnectTrusted &&
+          next.state != 'Sending' &&
+          next.state != 'Reconnecting' &&
+          !_streamBusy &&
+          !_cancellingPair &&
+          next.awaitingPairConfirmation == null) {
+        final trustedOnline = _discoveredReceivers
+            .where((r) => r.trusted)
+            .toList();
+        if (trustedOnline.isEmpty) {
+          _multiTrustedHintShown = false;
+        } else if (!_autoConnectSuppressed) {
+          FfiDiscoveredReceiver? target;
+          if (_preferredPeerPubkey != null) {
+            target = trustedOnline
+                .where((r) => r.pubkeyB64 == _preferredPeerPubkey)
+                .firstOrNull;
+          }
+          target ??= trustedOnline.length == 1 ? trustedOnline.first : null;
+
+          if (target != null) {
+            unawaited(_startSender(Lan.fromReceiver(target)));
+          } else if (trustedOnline.length >= 2 && !_multiTrustedHintShown) {
+            _multiTrustedHintShown = true;
+            _showBanner(
+              '发现 ${trustedOnline.length} 台已信任设备，请在仪表盘选择或在设置中设为默认优先',
+              level: BannerLevel.info,
+            );
+          }
+        }
+      }
+    }
+
+    // 0.5 Hz Windows USB device scan
+    if (!_isAndroid && _pollTicks % 40 == 0) {
+      if (_refreshUsbDevices(notify: false)) {
+        extraChanged = true;
+      }
+    }
+
+    final usbSerial = _activeUsbSerial;
+    final usbPeerName = next.peerName?.trim();
+    if (usbSerial != null &&
+        next.transportMode == 'usb_tcp' &&
+        usbPeerName != null &&
+        usbPeerName.isNotEmpty &&
+        _usbDeviceNames[usbSerial] != usbPeerName) {
+      _usbDeviceNames[usbSerial] = usbPeerName;
+      extraChanged = true;
+    }
+
+    final nextReceiverActive =
+        next.state == 'ReceivingWaiting' || next.state == 'ReceivingStreaming';
+    if (nextReceiverActive &&
+        next.adaptiveJitterEnabled != _snapshot.adaptiveJitterEnabled) {
+      _adaptiveJitter = next.adaptiveJitterEnabled;
+      extraChanged = true;
+    }
+
+    var chartUpdated = false;
+    if (_pollTicks % _sparklineTickStride == 0) {
+      final streaming =
+          next.state == 'Sending' || next.state == 'ReceivingStreaming';
+      final nextLatency = streaming
+          ? (next.estimatedE2ELatencyMs.isFinite &&
+                    next.estimatedE2ELatencyMs > 0
+                ? next.estimatedE2ELatencyMs
+                : 0.0)
+          : _decay(_latencyHistory.last);
+      final nextLevel = streaming
+          ? DriftlessFormat.dbfsToChartHeight(next.rmsDbfs, active: true)
+          : _decay(_levelHistory.last);
+
+      // Avoid pointless repaints once both curves are completely settled at 0.
+      if (streaming ||
+          _latencyHistory.last > 0 ||
+          _levelHistory.last > 0 ||
+          nextLatency > 0 ||
+          nextLevel > 0) {
+        _pushSample(_latencyHistory, nextLatency);
+        _latencyRevision++;
+        _pushSample(_levelHistory, nextLevel);
+        _levelRevision++;
+        chartUpdated = true;
+      }
+    }
+
+    if ((_snapshot != next || chartUpdated || extraChanged) && mounted) {
+      setState(() => _snapshot = next);
+    }
+  }
+
+  double _decay(double last) {
+    final next = last * 0.65;
+    return next < 0.25 ? 0.0 : next;
+  }
+
+  void _pushSample(List<double> list, double value) {
+    list.add(value);
+    if (list.length > _sparklineCapacity) {
+      list.removeAt(0);
+    }
+  }
+
+  void _showBanner(String text, {BannerLevel level = BannerLevel.info}) {
+    if (!mounted) return;
+    BannerHost.maybeOf(context)?.show(text, level: level);
+  }
+
+  /// Displays a stream/connection error inline on the Dashboard without
+  /// stacking a duplicate floating banner over it; falls back to a banner when
+  /// the user is viewing another tab.
+  void _reportStreamError(
+    String text, {
+    BannerLevel level = BannerLevel.error,
+  }) {
+    if (!mounted) return;
+    setState(() => _streamError = (message: text, level: level));
+    if (_tabIndex != 0) {
+      _showBanner(text, level: level);
+    }
+  }
+
+  Future<void> _loadNetworkDetails() async {
+    try {
+      final jniId = _isAndroid
+          ? await androidService.invokeMethod<int>('getNativeInstanceId')
+          : null;
+      final ips = await localIps();
+      if (!mounted) return;
+      setState(() {
+        _jniId = jniId;
+        _localIps = ips;
+        _networkError = null;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _networkError = error.toString());
+    }
+  }
+
+  Future<void> _loadRenderEndpoints() async {
+    if (_isAndroid) return;
+    setState(() => _loadingEndpoints = true);
+    _syncLoadingBar();
+    try {
+      final list = await listRenderEndpoints();
+      if (!mounted) return;
+      String? nextSelection = _selectedDeviceId;
+      if (nextSelection == null ||
+          !list.any((e) => e.deviceId == nextSelection)) {
+        final def = list.where((e) => e.isDefault).firstOrNull;
+        nextSelection = def?.deviceId ?? list.firstOrNull?.deviceId;
+      }
+      setState(() {
+        _endpoints = list;
+        _selectedDeviceId = nextSelection;
+      });
+    } catch (error) {
+      _reportStreamError('获取播放设备失败：$error');
+    } finally {
+      if (mounted) {
+        setState(() => _loadingEndpoints = false);
+        _syncLoadingBar();
+      }
+    }
+  }
+
+  // --- Settings & Multi-Device Preference Handlers ---
+
+  void _onAutoConnectTrustedChanged(bool enabled) {
+    setState(() {
+      _autoConnectTrusted = enabled;
+      if (enabled) {
+        _multiTrustedHintShown = false;
+      }
+    });
+    _persistSettings();
+  }
+
+  void _onAutoStartReceiverOnLaunchChanged(bool enabled) {
+    setState(() => _autoStartReceiverOnLaunch = enabled);
+    _persistSettings();
+  }
+
+  void _onAutoReconnectChanged(bool enabled) {
+    setState(() => _autoReconnect = enabled);
+    _persistSettings();
+  }
+
+  void _onMuteLocalOnStreamChanged(bool enabled) {
+    setState(() => _muteLocalOnStream = enabled);
+    _persistSettings();
+    if (_isSenderRunning) {
+      _showBanner('将在下次开始推流或重连时生效', level: BannerLevel.info);
+    }
+  }
+
+  void _onCloseToTrayChanged(bool enabled) {
+    final previous = _closeToTray;
+    try {
+      setCloseToTray(enabled: enabled);
+      setState(() => _closeToTray = enabled);
+      _persistSettings();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _closeToTray = previous);
+      }
+      _showBanner('更新托盘行为失败：$error', level: BannerLevel.error);
+    }
+  }
+
+  void _onLaunchAtStartupChanged(bool enabled) {
+    final previous = _launchAtStartup;
+    try {
+      setLaunchAtStartup(enabled: enabled);
+      setState(() => _launchAtStartup = enabled);
+      _persistSettings();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _launchAtStartup = previous);
+      }
+      _showBanner('更新开机自启失败：$error', level: BannerLevel.error);
+    }
+  }
+
+  void _onPauseOnNoisyChanged(bool enabled) {
+    setState(() => _pauseOnNoisy = enabled);
+    _persistSettings();
+  }
+
+  void _onMultiDevicePolicyChanged(String policy) {
+    try {
+      setMultiDevicePolicy(policy: policy);
+      setState(() => _multiDevicePolicy = policy);
+      _persistSettings();
+      _showBanner(
+        policy == 'preempt_trusted' ? '已切换为信任设备接管模式' : '已切换为占用时拒绝新连接',
+        level: BannerLevel.info,
+      );
+    } catch (error) {
+      _showBanner('更新多设备策略失败：$error', level: BannerLevel.error);
+    }
+  }
+
+  void _onSaveDeviceName() {
+    final trimmed = _deviceNameController.text.trim();
+    try {
+      setDeviceName(name: trimmed);
+      _deviceNameController.text = trimmed;
+      _persistSettings();
+      final next = getSnapshot();
+      if (mounted) {
+        setState(() => _snapshot = next);
+      }
+      _showBanner(
+        trimmed.isEmpty ? '已恢复使用系统默认设备名称' : '本机显示名称已更新为 $trimmed',
+        level: BannerLevel.success,
+      );
+    } catch (error) {
+      _showBanner('保存设备名称失败：$error', level: BannerLevel.error);
+    }
+  }
+
+  void _onTogglePreferredPeer(FfiTrustedPeer peer) {
+    final nextPubkey = _preferredPeerPubkey == peer.pubkeyB64
+        ? null
+        : peer.pubkeyB64;
+    try {
+      setPreferredPeer(pubkeyB64: nextPubkey);
+      setState(() {
+        _preferredPeerPubkey = nextPubkey;
+        _multiTrustedHintShown = false;
+      });
+      _persistSettings();
+      final label = peer.name.isNotEmpty ? peer.name : peer.fingerprint;
+      _showBanner(
+        nextPubkey != null ? '已将 $label 设为默认优先设备' : '已取消默认优先设备',
+        level: BannerLevel.info,
+      );
+    } catch (error) {
+      _showBanner('更新默认优先设备失败：$error', level: BannerLevel.error);
+    }
+  }
+
+  void _onReceiverPortChanged(String raw) {
+    final parsed = int.tryParse(raw.trim());
+    if (parsed != null && parsed >= 1 && parsed <= 65535) {
+      _persistSettings();
+    }
+  }
+
+  // --- Android Receiver Actions ---
+
+  Future<void> _runStreamOp(
+    Future<void> Function() operation, {
+    bool starting = false,
+  }) async {
+    if (!mounted || _streamBusy || _cancellingPair) return;
+    setState(() {
+      _streamBusy = true;
+      _busyStarting = starting;
+      _streamError = null;
+    });
+    _syncLoadingBar();
+    try {
+      await operation();
+    } catch (error) {
+      _reportStreamError(error.toString());
+    } finally {
+      if (mounted) {
+        setState(() {
+          _snapshot = getSnapshot();
+          _streamBusy = false;
+          _busyStarting = false;
+        });
+        _syncLoadingBar();
+      }
+    }
+  }
+
+  Future<void> _toggleReceiver() => _runStreamOp(() async {
+    final wasRunning = _isReceiverRunning;
+    if (wasRunning) {
+      if (_isAndroid) {
+        await androidService.invokeMethod<void>('stopService');
+      } else {
+        await stopEngine();
+      }
+    } else {
+      final port = int.tryParse(_receiverPort.text.trim());
+      if (port == null || port < 1 || port > 65535) {
+        _reportStreamError('请输入 1–65535 之间的有效端口。', level: BannerLevel.warning);
+        return;
+      }
+      _persistSettings();
+      if (_isAndroid) {
+        await androidService.invokeMethod<void>('startReceiverService', {
+          'port': port,
+          'targetBufferMs': _targetBufferMs,
+          'tryExclusive': _receiverTryExclusive,
+          'adaptiveJitter': _adaptiveJitter,
+        });
+      } else {
+        startAudioReceiver(
+          port: port,
+          targetBufferMs: _targetBufferMs,
+          tryExclusive: _receiverTryExclusive,
+          adaptiveJitter: _adaptiveJitter,
+        );
+      }
+    }
+    if (_isAndroid) {
+      final wait = Stopwatch()..start();
+      while (mounted &&
+          _isReceiverRunning == wasRunning &&
+          wait.elapsed < const Duration(seconds: 2)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
+  });
+
+  Future<void> _onBufferPresetChanged(double ms) async {
+    setState(() {
+      _targetBufferMs = ms;
+      _streamError = null;
+    });
+    _persistSettings();
+    if (!_isReceiverRunning) return;
+    try {
+      if (_isAndroid) {
+        await androidService.invokeMethod<void>('setTargetBufferMs', {
+          'targetBufferMs': ms,
+        });
+      } else {
+        setTargetBufferMs(targetBufferMs: ms);
+      }
+    } catch (error) {
+      _reportStreamError('更新目标缓冲失败：$error');
+    }
+  }
+
+  Future<void> _onAdaptiveJitterChanged(bool enabled) async {
+    setState(() {
+      _adaptiveJitter = enabled;
+      _streamError = null;
+    });
+    _persistSettings();
+    if (!_isReceiverRunning) return;
+    try {
+      if (_isAndroid) {
+        await androidService.invokeMethod<void>('setAdaptiveJitter', {
+          'enabled': enabled,
+        });
+      } else {
+        setAdaptiveJitter(enabled: enabled);
+      }
+    } catch (error) {
+      _reportStreamError('切换自适应抗抖动失败：$error');
+    }
+  }
+
+  void _syncPairingDialog(FfiPendingPair? pending) {
+    final route = _pairingDialogRoute;
+    if (route != null) {
+      if (pending?.seq != route.seq && route.isActive) {
+        route.navigator!.removeRoute(route);
+        _showBanner(
+          pending == null ? '对方已取消配对' : '配对请求已更新',
+          level: BannerLevel.warning,
+        );
+      }
+      return;
+    }
+
+    final lastSeq = _lastPendingPairSeq;
+    if (pending != null && (lastSeq == null || pending.seq > lastSeq)) {
+      unawaited(_showPairingRequest(pending));
+    }
+  }
+
+  Future<void> _showPairingRequest(FfiPendingPair pending) async {
+    _lastPendingPairSeq = pending.seq;
+    final route = _PairingRequestRoute(pending, context.colorScheme.alertScrim);
+    _pairingDialogRoute = route;
+    try {
+      final accept = await Navigator.of(context).push(route);
+      if (accept != null &&
+          !respondPairingRequest(seq: pending.seq, accept: accept)) {
+        final current = getSnapshot().pendingPair;
+        _showBanner(
+          current == null ? '配对请求已过期' : '配对请求已更新',
+          level: BannerLevel.warning,
+        );
+      }
+    } catch (error) {
+      _showBanner('提交配对决定失败：$error', level: BannerLevel.error);
+    } finally {
+      _pairingDialogRoute = null;
+    }
+  }
+
+  void _revokeTrustedPeer(FfiTrustedPeer peer) {
+    try {
+      final removed = revokeTrustedPeer(pubkeyB64: peer.pubkeyB64);
+      if (_preferredPeerPubkey == peer.pubkeyB64) {
+        _preferredPeerPubkey = null;
+        try {
+          setPreferredPeer(pubkeyB64: null);
+        } catch (_) {}
+        _persistSettings();
+      }
+      _refreshTrustedPeers();
+      if (!_isAndroid) {
+        _refreshDiscoveredReceivers();
+      }
+      if (removed) {
+        final label = peer.name.isNotEmpty ? peer.name : peer.fingerprint;
+        _showBanner('已移除信任设备 $label', level: BannerLevel.info);
+      }
+    } catch (error) {
+      _showBanner('移除信任设备失败：$error', level: BannerLevel.error);
+    }
+  }
+
+  // --- Windows Sender Actions ---
+
+  Future<void> _handleSenderButton() async {
+    if (_cancellingPair) return;
+    if (_snapshot.awaitingPairConfirmation != null) {
+      setState(() => _cancellingPair = true);
+      _cancelledSenderStart = true;
+      _autoConnectSuppressed = true;
+      _syncLoadingBar();
+      try {
+        await stopEngine();
+      } catch (error) {
+        _reportStreamError('取消配对失败：$error');
+      } finally {
+        if (mounted) {
+          setState(() {
+            _snapshot = getSnapshot();
+            _cancellingPair = false;
+          });
+          _syncLoadingBar();
+        }
+      }
+      return;
+    }
+    if (_streamBusy) return;
+    if (_isSenderRunning) {
+      await _runStreamOp(() async {
+        _autoConnectSuppressed = true;
+        _activeUsbSerial = null;
+        await stopEngine();
+      });
+    } else if (_lastTarget case final target?) {
+      _autoConnectSuppressed = false;
+      await _startSender(target);
+    } else {
+      _reportStreamError('请在设备列表中选择接收端。', level: BannerLevel.warning);
+    }
+  }
+
+  Future<void> _selectDevice(
+    MergedDevice entry,
+    DeviceTransportMode mode,
+  ) async {
+    if (_streamBusy ||
+        _cancellingPair ||
+        _snapshot.awaitingPairConfirmation != null) {
+      return;
+    }
+    final target = entry.targetFor(mode, _usbDeviceNames);
+    if (isLookalikeOfTrusted(
+      target,
+      _trustedPeers,
+      lastTrustedHosts: _lastTrustedHosts,
+    )) {
+      final proceed = await showFloatingDialog<bool>(
+        context: context,
+        child: Builder(
+          builder: (dialogContext) => AlertDialog(
+            title: '同名新设备',
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('取消'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('继续连接'),
+              ),
+            ],
+            child: Text('已存在同名信任设备「${target.name}」，确定连接此新设备？'),
+          ),
+        ),
+      );
+      if (proceed != true || !mounted || _streamBusy || _cancellingPair) return;
+    }
+    _autoConnectSuppressed = false;
+    await _startSender(target);
+  }
+
+  Future<void> _startSender(SenderTarget target) => _runStreamOp(() async {
+    final switching = _isSenderRunning;
+    _lastTarget = target;
+    _cancelledSenderStart = false;
+    _activeUsbSerial = null;
+    final name = target.name;
+    final deviceId = _captureMode == 'endpoint_loopback'
+        ? _selectedDeviceId
+        : null;
+    try {
+      if (switching) await stopEngine();
+      if (!mounted) return;
+      switch (target) {
+        case Lan(:final host, :final port, :final pubkeyB64):
+          await startAudioSender(
+            targetHost: host,
+            port: port,
+            captureMode: _captureMode,
+            deviceId: deviceId,
+            sampleFormat: _sampleFormat,
+            expectedPeerPubkeyB64: pubkeyB64,
+            redundancyMode: _redundancyMode,
+          );
+        case Usb(:final serial, :final port):
+          await startUsbAudioSender(
+            serial: serial,
+            remotePort: port,
+            captureMode: _captureMode,
+            deviceId: deviceId,
+            sampleFormat: _sampleFormat,
+          );
+          if (!_cancelledSenderStart) _activeUsbSerial = serial;
+      }
+      if (!mounted || _cancelledSenderStart) return;
+      _refreshTrustedPeers();
+      _refreshDiscoveredReceivers();
+      if (target case Lan(:final host, pubkeyB64: final key?)) {
+        _lastTrustedHosts[key] = host;
+      }
+      final connection = target is Usb ? '已通过 USB 有线连接' : '已连接';
+      _showBanner('$connection「$name」并开始推流', level: BannerLevel.success);
+    } catch (error) {
+      _autoConnectSuppressed = true;
+      if (_cancelledSenderStart) return;
+      final connection = target is Usb ? 'USB 连接' : (switching ? '切换至' : '连接');
+      _reportStreamError(
+        '$connection「$name」失败：$error',
+        level: BannerLevel.warning,
+      );
+    }
+  }, starting: true);
+
+  Future<void> _refreshDiscovery({bool refreshNetwork = false}) async {
+    try {
+      refreshDiscovery();
+      _refreshUsbDevices();
+      // Probe replies arrive asynchronously.
+      await Future.wait<void>([
+        Future<void>.delayed(const Duration(milliseconds: 600)),
+        if (refreshNetwork) ...[_loadNetworkDetails(), _loadRenderEndpoints()],
+      ]);
+      if (!mounted) return;
+      _refreshDiscoveredReceivers();
+      _refreshTrustedPeers();
+      _showBanner('已刷新附近设备');
+    } catch (error) {
+      _showBanner('刷新附近设备失败：$error', level: BannerLevel.error);
+    }
+  }
+
+  Future<void> _refreshAppBar() async {
+    if (_tabIndex == 0 && !_isAndroid) {
+      await _refreshDiscovery(refreshNetwork: true);
+      return;
+    }
+    await Future.wait<void>([
+      _loadNetworkDetails(),
+      if (!_isAndroid) _loadRenderEndpoints(),
+    ]);
+    if (!mounted) return;
+    _refreshTrustedPeers();
+    if (!_isAndroid) {
+      _refreshDiscoveredReceivers();
+      _refreshUsbDevices();
+    }
+    if (_networkError == null) _showBanner('已刷新网络与设备信息');
+  }
+
+  // --- Diagnostics Actions ---
+
+  Future<void> _runAudioProbe() async {
+    setState(() {
+      _audioProbeBusy = true;
+      _audioProbeError = null;
+    });
+    _syncLoadingBar();
+    try {
+      await runAudioHardwareProbe(tryExclusive: _probeTryExclusive);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _audioProbeError = error.toString());
+        _showBanner(error.toString(), level: BannerLevel.error);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _audioProbeBusy = false);
+        _syncLoadingBar();
+      }
+    }
+  }
+
+  Future<void> _startUdpProbe() async {
+    final port = int.tryParse(_udpPort.text.trim());
+    if (port == null || port < 1 || port > 65535) {
+      const msg = '请输入 1–65535 之间的有效端口。';
+      setState(() => _udpMessage = msg);
+      _showBanner(msg, level: BannerLevel.warning);
+      return;
+    }
+    try {
+      if (_isAndroid) {
+        await androidService.invokeMethod<void>('startProbeService', {
+          'port': port,
+        });
+      } else {
+        startUdpProbeReceiver(port: port);
+      }
+      if (mounted) setState(() => _udpMessage = null);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _udpMessage = error.toString());
+        _showBanner(error.toString(), level: BannerLevel.error);
+      }
+    }
+  }
+
+  Future<void> _stopUdpProbe() async {
+    try {
+      if (_isAndroid) {
+        await androidService.invokeMethod<void>('stopService');
+      } else {
+        await stopEngine();
+      }
+      if (mounted) setState(() => _udpMessage = null);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _udpMessage = error.toString());
+        _showBanner(error.toString(), level: BannerLevel.error);
+      }
+    }
+  }
+
+  // --- Navigation Helpers ---
+
+  void _selectTab(int index) {
+    if (_tabIndex == index) {
+      if (index == 1 && _settingsSubPage != null) {
+        setState(() => _settingsSubPage = null);
+        _barNotifier.value++;
+      }
+      return;
+    }
+    setState(() {
+      _tabIndex = index;
+      if (index != 1) {
+        _settingsSubPage = null;
+      }
+    });
+    _barNotifier.value++;
+  }
+
+  void _openSettings({SettingsSubPage? subPage}) {
+    setState(() {
+      _tabIndex = 1;
+      _settingsSubPage = subPage;
+    });
+    _barNotifier.value++;
+  }
+
+  void _popSettingsSubPage() {
+    if (_settingsSubPage == null) return;
+    setState(() => _settingsSubPage = null);
+    _barNotifier.value++;
+  }
+
+  Widget _buildActivePage(BuildContext context, {required bool isMobile}) {
+    final bottomPad = isMobile
+        ? NavigationDock.insetOf(context) + AppSpacing.xl
+        : 32.0;
+    final horizontalPad = isMobile ? AppSpacing.lg : AppSpacing.xl;
+    final maxWidth = _tabIndex == 0 ? 1120.0 : 880.0;
+
+    final Widget pageChild;
+    final String scrollKey;
+
+    if (_tabIndex == 0) {
+      scrollKey = 'scroll_dashboard';
+      pageChild = DashboardView(
+        key: const ValueKey('tab_dashboard'),
+        isAndroid: _isAndroid,
+        snapshot: _snapshot,
+        localIps: _localIps,
+        latencyHistory: _latencyHistory,
+        latencyRevision: _latencyRevision,
+        levelHistory: _levelHistory,
+        levelRevision: _levelRevision,
+        receiverPortController: _receiverPort,
+        targetBufferMs: _targetBufferMs,
+        adaptiveJitterEnabled: _adaptiveJitter,
+        isReceiverRunning: _isReceiverRunning,
+        lastTarget: _lastTarget,
+        discoveryOrder: _discoveryOrder,
+        lastTrustedHosts: _lastTrustedHosts,
+        captureMode: _captureMode,
+        redundancyMode: _redundancyMode,
+        isSenderRunning: _isSenderRunning,
+        discoveredReceivers: _discoveredReceivers,
+        usbDevices: _usbDevices,
+        activeUsbSerial: _activeUsbSerial,
+        usbDeviceNames: _usbDeviceNames,
+        trustedPeers: _trustedPeers,
+        preferredPeerPubkey: _preferredPeerPubkey,
+        busy: _streamBusy,
+        busyStarting: _busyStarting,
+        cancellingPair: _cancellingPair,
+        onBufferPresetChanged: _onBufferPresetChanged,
+        onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
+        onToggleReceiver: _toggleReceiver,
+        onRevokeTrustedPeer: _revokeTrustedPeer,
+        onSelectDevice: _selectDevice,
+        onRefreshDiscovery: _refreshDiscovery,
+        onToggleSender: _handleSenderButton,
+      );
+    } else if (_settingsSubPage == SettingsSubPage.appearance) {
+      scrollKey = 'scroll_settings_appearance';
+      pageChild = AppearanceView(
+        key: const ValueKey('sub_appearance'),
+        settings: widget.appearance,
+        onChanged: (appearance) {
+          widget.onAppearanceChanged(appearance);
+          _persistSettings(appearanceOverride: appearance);
+        },
+      );
+    } else if (_settingsSubPage == SettingsSubPage.diagnostics) {
+      scrollKey = 'scroll_settings_diagnostics';
+      pageChild = DiagnosticsView(
+        key: const ValueKey('sub_diagnostics'),
+        snapshot: _snapshot,
+        instanceId: _instanceId,
+        jniId: _jniId,
+        localIps: _localIps,
+        networkError: _networkError,
+        probeTryExclusive: _probeTryExclusive,
+        audioProbeBusy: _audioProbeBusy,
+        audioProbeError: _audioProbeError,
+        udpPortController: _udpPort,
+        udpMessage: _udpMessage,
+        onRefreshNetwork: _loadNetworkDetails,
+        onProbeTryExclusiveChanged: (v) =>
+            setState(() => _probeTryExclusive = v),
+        onRunAudioProbe: _runAudioProbe,
+        onStartUdpProbe: _startUdpProbe,
+        onStopUdpProbe: _stopUdpProbe,
+      );
+    } else {
+      scrollKey = 'scroll_settings_root';
+      pageChild = SettingsView(
+        key: const ValueKey('tab_settings'),
+        isAndroid: _isAndroid,
+        snapshot: _snapshot,
+        localIps: _localIps,
+        busy: _streamBusy,
+        isReceiverRunning: _isReceiverRunning,
+        isSenderRunning: _isSenderRunning,
+        autoConnectTrusted: _autoConnectTrusted,
+        autoStartReceiverOnLaunch: _autoStartReceiverOnLaunch,
+        autoReconnect: _autoReconnect,
+        muteLocalOnStream: _muteLocalOnStream,
+        closeToTray: _closeToTray,
+        launchAtStartup: _launchAtStartup,
+        pauseOnNoisy: _pauseOnNoisy,
+        multiDevicePolicy: _multiDevicePolicy,
+        preferredPeerPubkey: _preferredPeerPubkey,
+        deviceNameController: _deviceNameController,
+        trustedPeers: _trustedPeers,
+        discoveredReceivers: _discoveredReceivers,
+        receiverPortController: _receiverPort,
+        targetBufferMs: _targetBufferMs,
+        adaptiveJitterEnabled: _adaptiveJitter,
+        receiverTryExclusive: _receiverTryExclusive,
+        captureMode: _captureMode,
+        sampleFormat: _sampleFormat,
+        redundancyMode: _redundancyMode,
+        endpoints: _endpoints,
+        selectedDeviceId: _selectedDeviceId,
+        loadingEndpoints: _loadingEndpoints,
+        appearanceSummary: widget.appearance.summaryLabel,
+        onAutoConnectTrustedChanged: _onAutoConnectTrustedChanged,
+        onAutoStartReceiverOnLaunchChanged: _onAutoStartReceiverOnLaunchChanged,
+        onAutoReconnectChanged: _onAutoReconnectChanged,
+        onMuteLocalOnStreamChanged: _onMuteLocalOnStreamChanged,
+        onCloseToTrayChanged: _onCloseToTrayChanged,
+        onLaunchAtStartupChanged: _onLaunchAtStartupChanged,
+        onPauseOnNoisyChanged: _onPauseOnNoisyChanged,
+        onMultiDevicePolicyChanged: _onMultiDevicePolicyChanged,
+        onSaveDeviceName: _onSaveDeviceName,
+        onTogglePreferredPeer: _onTogglePreferredPeer,
+        onRevokeTrustedPeer: _revokeTrustedPeer,
+        onReceiverPortChanged: _onReceiverPortChanged,
+        onBufferPresetChanged: _onBufferPresetChanged,
+        onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
+        onTryExclusiveChanged: (v) {
+          setState(() => _receiverTryExclusive = v);
+          _persistSettings();
+        },
+        onRefreshIps: _loadNetworkDetails,
+        onCaptureModeChanged: (mode) {
+          setState(() => _captureMode = mode);
+          _persistSettings();
+          if (mode == 'endpoint_loopback' && _endpoints.isEmpty) {
+            unawaited(_loadRenderEndpoints());
+          }
+        },
+        onDeviceChanged: (id) {
+          setState(() => _selectedDeviceId = id);
+          _persistSettings();
+        },
+        onRefreshEndpoints: _loadRenderEndpoints,
+        onSampleFormatChanged: (fmt) {
+          setState(() => _sampleFormat = fmt);
+          _persistSettings();
+        },
+        onRedundancyModeChanged: (mode) {
+          setState(() => _redundancyMode = mode);
+          _persistSettings();
+        },
+        onOpenAppearance: () =>
+            _openSettings(subPage: SettingsSubPage.appearance),
+        onOpenDiagnostics: () =>
+            _openSettings(subPage: SettingsSubPage.diagnostics),
+      );
+    }
+
+    return SingleChildScrollView(
+      key: ValueKey(scrollKey),
+      padding: EdgeInsets.fromLTRB(
+        horizontalPad,
+        context.contentTopPadding,
+        horizontalPad,
+        bottomPad,
+      ),
+      child: Align(
+        alignment: isMobile ? Alignment.topCenter : Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxWidth),
+          child: pageChild,
+        ),
+      ),
+    );
+  }
+
+  Widget? _buildDashboardNoticeOverlay(BuildContext context) {
+    if (_tabIndex != 0) return null;
+    final engineError = _snapshot.lastError?.trim();
+    final activeStreamError = _streamError?.message.trim();
+    final hasStreamError =
+        activeStreamError != null && activeStreamError.isNotEmpty;
+    final hasDistinctEngineError =
+        !_isSenderReconnecting &&
+        engineError != null &&
+        engineError.isNotEmpty &&
+        (!hasStreamError ||
+            (activeStreamError != engineError &&
+                !activeStreamError.contains(engineError) &&
+                !engineError.contains(activeStreamError)));
+
+    if (!hasStreamError && !hasDistinctEngineError) return null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final topInset =
+            MediaQuery.viewPaddingOf(context).top +
+            (constraints.maxWidth >= 900 ? AppSpacing.md : bannerBarClearance);
+        return Align(
+          alignment: Alignment.topCenter,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              topInset,
+              AppSpacing.lg,
+              0,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 556),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppSpacing.sm,
+                children: [
+                  if (hasStreamError)
+                    FloatingNoticeBanner(
+                      message: activeStreamError,
+                      warning: _streamError?.level == BannerLevel.warning,
+                      onDismiss: () => setState(() => _streamError = null),
+                    ),
+                  if (hasDistinctEngineError)
+                    FloatingNoticeBanner(message: engineError),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAppBar(BuildContext context, {required bool isMobile}) {
+    final cs = context.colorScheme;
+    final glass = LiquidGlassScope.of(context);
+    final inSubPage = _tabIndex == 1 && _settingsSubPage != null;
+
+    final title = switch ((_tabIndex, _settingsSubPage)) {
+      (0, _) => '仪表盘',
+      (1, SettingsSubPage.appearance) => '外观与主题',
+      (1, SettingsSubPage.diagnostics) => '网络与硬件诊断',
+      _ => '设置',
+    };
+
+    final showRefresh =
+        _tabIndex == 0 ||
+        _settingsSubPage == null ||
+        _settingsSubPage == SettingsSubPage.diagnostics;
+
+    final actions = <Widget>[
+      if (showRefresh)
+        TonalButtonTheme(
+          glass: glass,
+          size: TonalButtonSize.bar,
+          child: ElasticPress(
+            child: IconButton(
+              tooltip: _isAndroid ? '刷新本机 IP' : '刷新网络与设备',
+              onPressed: _refreshAppBar,
+              icon: const GlyphIcon(
+                DriftlessGlyphs.refresh,
+                size: 20,
+                fill: 0,
+              ),
+            ),
+          ),
+        ),
+    ];
+
+    final leading = inSubPage
+        ? Center(
+            child: TonalButtonTheme(
+              glass: glass,
+              size: TonalButtonSize.bar,
+              child: ElasticPress(
+                child: IconButton(
+                  tooltip: '返回设置',
+                  onPressed: _popSettingsSubPage,
+                  icon: const GlyphIcon(DriftlessGlyphs.back, size: 20),
+                ),
+              ),
+            ),
+          )
+        : null;
+
+    return FloatingBarScrim(
+      child: AppBar(
+        leading: leading,
+        titleSpacing: inSubPage ? 0 : (isMobile ? AppSpacing.lg : AppSpacing.xl),
+        title: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppTextStyle.pageTitle
+              .of(context, emphasized: true)
+              .copyWith(color: cs.onSurface),
+        ),
+        actions: actions.isEmpty
+            ? const []
+            : genActions(actions, edge: AppBarActionEdge.container),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isMobile = ViewScope.isMobileOf(context);
+    final cs = context.colorScheme;
+
+    final scaffold = PrismScaffold(
+      bar: ScaffoldBar(
+        isCompact: false,
+        backgroundColor: Colors.transparent,
+        listenable: _barNotifier,
+        loading: _loadingNotifier,
+        builder: (context) => _buildAppBar(context, isMobile: isMobile),
+      ),
+      foot: isMobile
+          ? NavigationDock(
+              destinations: [
+                for (final d in _destinations)
+                  NavigationDockDestination(glyph: d.glyph, label: d.label),
+              ],
+              selectedIndex: _tabIndex,
+              onSelected: _selectTab,
+            )
+          : null,
+      footInset: isMobile ? NavigationDock.insetOf(context) : 0,
+      body: Builder(
+        builder: (bodyContext) => PageTransitionSwitcher(
+          duration: const Duration(milliseconds: 240),
+          layoutBuilder: (entries) => Stack(
+            fit: StackFit.expand,
+            alignment: Alignment.topLeft,
+            children: entries,
+          ),
+          transitionBuilder: (child, primary, secondary) =>
+              FadeThroughTransition(
+                animation: primary,
+                secondaryAnimation: secondary,
+                child: child,
+              ),
+          child: _buildActivePage(bodyContext, isMobile: isMobile),
+        ),
+      ),
+    );
+
+    final noticeOverlay = _buildDashboardNoticeOverlay(context);
+    final Widget scaffoldWithNotices = noticeOverlay == null
+        ? scaffold
+        : Stack(
+            fit: StackFit.expand,
+            children: [scaffold, noticeOverlay],
+          );
+
+    final Widget shell = isMobile
+        ? scaffoldWithNotices
+        : Surface(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: cs.chromeSurface,
+                    border: Border(right: Divider.createBorderSide(context)),
+                  ),
+                  child: NavigationSidebar(
+                    destinations: [
+                      for (final d in _destinations)
+                        SidebarDestination(glyph: d.glyph, label: d.label),
+                    ],
+                    selectedIndex: _tabIndex,
+                    expanded: _sidebarExpanded,
+                    onSelected: _selectTab,
+                    onToggle: () =>
+                        setState(() => _sidebarExpanded = !_sidebarExpanded),
+                  ),
+                ),
+                Expanded(child: scaffoldWithNotices),
+              ],
+            ),
+          );
+
+    return PopScope(
+      canPop: _tabIndex != 1 || _settingsSubPage == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _tabIndex == 1 && _settingsSubPage != null) {
+          _popSettingsSubPage();
+        }
+      },
+      child: shell,
+    );
+  }
+}
+
+class _PairingRequestRoute extends PopupRoute<bool>
+    with AlertMotionRouteMixin<bool> {
+  _PairingRequestRoute(this.pending, this.barrierColor);
+
+  final FfiPendingPair pending;
+  BigInt get seq => pending.seq;
+
+  @override
+  final Color barrierColor;
+
+  @override
+  bool get barrierDismissible => false;
+
+  @override
+  String? get barrierLabel => null;
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final name = pending.name.isNotEmpty ? pending.name : pending.host;
+    return Semantics(
+      scopesRoute: true,
+      explicitChildNodes: true,
+      child: SafeArea(
+        child: SurfaceScope(
+          level: SurfaceLevel.floatingOf(context.colorScheme),
+          child: PopScope<bool>(
+            canPop: false,
+            child: AlertDialog(
+              title: '「$name」请求配对',
+              actions: [
+                TextButton(
+                  onPressed: () => navigator!.pop(false),
+                  child: const Text('拒绝'),
+                ),
+                TextButton(
+                  onPressed: () => navigator!.pop(true),
+                  child: const Text('允许'),
+                ),
+              ],
+              child: Text(
+                '${pending.host} · 校验码 ${pending.sasCode}\n允许后将信任此设备。',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

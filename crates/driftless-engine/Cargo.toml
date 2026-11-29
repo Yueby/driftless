@@ -1,0 +1,21 @@
+[package]
+name = "driftless-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64.workspace = true
+driftless-core.workspace = true
+if-addrs.workspace = true
+mdns-sd.workspace = true
+rtrb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+driftless-platform-win.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+driftless-platform-android.workspace = true

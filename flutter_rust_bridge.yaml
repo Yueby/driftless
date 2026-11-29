@@ -1,0 +1,4 @@
+rust_input: crate::api
+rust_root: crates/driftless-ffi/
+dart_output: app/lib/src/rust
+web: false
