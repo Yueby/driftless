@@ -751,7 +751,8 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   void _onLaunchAtStartupChanged(bool enabled) {
     final previous = _settings.launchAtStartup;
     try {
-      setLaunchAtStartup(enabled: enabled);
+      // On Android this is only a saved preference: BootReceiver reads it after boot.
+      if (!_isAndroid) setLaunchAtStartup(enabled: enabled);
       setState(() => _settings.launchAtStartup = enabled);
       _persistSettings();
     } catch (error) {

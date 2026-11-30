@@ -190,7 +190,27 @@ class SettingsView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!isAndroid) ...[
+          // Shared by both roles, same order: start with the device, start the
+          // role's work on its own, then recover from drops.
+          ListRow(
+            title: const Text('开机自动启动'),
+            trailing: Switch(
+              semanticLabel: '开机自动启动',
+              value: launchAtStartup,
+              onChanged: onLaunchAtStartupChanged,
+            ),
+          ),
+          const CardRowDivider(),
+          if (isAndroid)
+            ListRow(
+              title: const Text('启动时自动开启接收'),
+              trailing: Switch(
+                semanticLabel: '启动时自动开启接收',
+                value: autoStartReceiverOnLaunch,
+                onChanged: onAutoStartReceiverOnLaunchChanged,
+              ),
+            )
+          else ...[
             ListRow(
               title: const Text('自动连接已信任设备'),
               trailing: Switch(
@@ -208,15 +228,7 @@ class SettingsView extends StatelessWidget {
                 onChanged: onAutoReconnectChanged,
               ),
             ),
-          ] else
-            ListRow(
-              title: const Text('启动时自动开启接收'),
-              trailing: Switch(
-                semanticLabel: '启动时自动开启接收',
-                value: autoStartReceiverOnLaunch,
-                onChanged: onAutoStartReceiverOnLaunchChanged,
-              ),
-            ),
+          ],
           const SizedBox(height: AppSpacing.sm),
         ],
       ),
@@ -744,15 +756,6 @@ class SettingsView extends StatelessWidget {
               semanticLabel: '关闭窗口最小化到托盘',
               value: closeToTray,
               onChanged: onCloseToTrayChanged,
-            ),
-          ),
-          const CardRowDivider(),
-          ListRow(
-            title: const Text('开机自动启动'),
-            trailing: Switch(
-              semanticLabel: '开机自动启动',
-              value: launchAtStartup,
-              onChanged: onLaunchAtStartupChanged,
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
