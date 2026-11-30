@@ -33,7 +33,7 @@ class SettingsStore {
 
   // Sender
   String captureMode = 'process_loopback';
-  String sampleFormat = 's24';
+  String sampleFormat = 'f32';
   String redundancyMode = 'auto';
   String? selectedDeviceId;
 

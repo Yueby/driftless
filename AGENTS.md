@@ -22,7 +22,7 @@
    - Support Endpoint Loopback (with mandatory companion silent render stream keepalive + `IAudioClient3` best-effort period shrink + `IMMNotificationClient` default-device hot-swap) AND Windows 11 `Process Loopback` (`EXCLUDE` self PID, enabling PC-muted streaming and anti-echo).
    - Never build a custom Windows kernel virtual audio driver.
 5. **Audio DSP & Sync**:
-   - Internal sample pipeline is `f32`; wire default is `s24 packed` (USB optional `f32`, fallback `s16 + TPDF`).
+   - Internal sample pipeline is `f32`; wire default is `f32` (optional `s24 packed`, fallback `s16 + TPDF`).
    - Clock drift compensation (DLL + slow low-pass PI + `rubato` 5.1 `Async::new_sinc` >120 dB SNR) is mandatory.
    - Real-time audio callbacks MUST be lock-free and allocation-free (no `Vec` growth, no mutex, no logging/formatting). Always apply startup fade-in, NaN/subnormal sanitization, and 0 dBFS safety limiter.
 6. **Protocol & Transport**:

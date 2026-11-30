@@ -91,7 +91,7 @@ impl Default for AppSettings {
             try_exclusive: false,
             capture_mode: "process_loopback".into(),
             selected_device_id: None,
-            sample_format: "s24".into(),
+            sample_format: "f32".into(),
             redundancy_mode: "auto".into(),
             theme_mode: "system".into(),
             use_system_accent: true,

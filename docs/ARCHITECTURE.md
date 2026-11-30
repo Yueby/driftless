@@ -3,7 +3,7 @@
 ## 1. Vision & Positioning
 **Driftless** streams low-latency PCM audio from Windows to Android for personal use over **LAN Wi-Fi** or **USB (ADB)**.
 
-- PCM defaults to packed `s24`, with optional `f32` and dithered `s16`.
+- PCM defaults to `f32`, with optional packed `s24` and dithered `s16`.
 - The configured receiver buffer target defaults to **24 ms**. Adaptive USB mode caps the base target at **8 ms**. The UI estimates end-to-end latency from half the control RTT, buffered audio, ASRC delay, and output latency.
 
 ## 2. Workspace Crate Layering
@@ -98,7 +98,7 @@ The engine saves app preferences such as receiver port, buffer target, and captu
 Missing settings use defaults.
 
 ## 6. DSP, Sync & Safety Pipeline
-1. **Capture (Windows)**: Native endpoint format (`f32`) → downmix to stereo if >2ch → clamp/soft-limit → pack to negotiated wire format (`s24 packed` default) → emit continuous timeline (silence keepalive + `SILENCE` packets during idle).
+1. **Capture (Windows)**: Native endpoint format (`f32`) → downmix to stereo if >2ch → clamp/soft-limit → pack to negotiated wire format (`f32` default) → emit continuous timeline (silence keepalive + `SILENCE` packets during idle).
 2. **Jitter Buffer & Clock Sync (Receiver)**:
    - Layer 1 (Primary): Estimate sender/receiver clock ratio via linear regression / DLL on `(sample_counter, arrival_time)` using lower-envelope (min-filtered) one-way delay.
    - Layer 2 (Secondary): Low-pass filtered PI (`τ = 1.5 s`, with a deadband) nudges buffer fill toward the target.

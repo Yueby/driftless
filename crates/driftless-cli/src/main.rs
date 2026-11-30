@@ -77,7 +77,7 @@ struct SendArgs {
     redundancy: CliRedundancyMode,
     #[arg(long, value_enum, default_value = "process")]
     mode: CaptureMode,
-    #[arg(long, value_enum, default_value = "s24")]
+    #[arg(long, value_enum, default_value = "f32")]
     format: WireFormat,
     #[arg(long)]
     device_index: Option<usize>,

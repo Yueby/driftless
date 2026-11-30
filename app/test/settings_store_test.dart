@@ -19,7 +19,7 @@ void main() {
     expect(store.targetBufferMs, 24.0);
     expect(store.adaptiveJitter, isTrue);
     expect(store.captureMode, 'process_loopback');
-    expect(store.sampleFormat, 's24');
+    expect(store.sampleFormat, 'f32');
     expect(store.redundancyMode, 'auto');
     expect(store.selectedDeviceId, isNull);
     // Persisting without an engine must not throw either.
@@ -101,7 +101,7 @@ void main() {
     expect(target.receiverPort.text, '19480');
     expect(target.targetBufferMs, 24.0);
     expect(target.captureMode, 'process_loopback');
-    expect(target.sampleFormat, 's24');
+    expect(target.sampleFormat, 'f32');
     expect(target.redundancyMode, 'auto');
   });
 }
