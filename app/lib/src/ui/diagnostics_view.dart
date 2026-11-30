@@ -9,13 +9,15 @@ import 'package:prism_ui/prism_ui.dart';
 import '../rust/api.dart';
 import 'format.dart';
 import 'glyphs.dart';
+import 'latency_breakdown_card.dart';
 import 'widgets.dart';
 
 /// Technical diagnostics page using Driftless's shared MetricTile / KeyValueRow
 /// / DriftlessChip visual language:
-/// 1) 引擎与网络
-/// 2) 音频硬件探测
-/// 3) UDP 抖动探针
+/// 1) 延迟构成
+/// 2) 引擎与网络
+/// 3) 音频硬件探测
+/// 4) UDP 抖动探针
 class DiagnosticsView extends StatelessWidget {
   const DiagnosticsView({
     super.key,
@@ -33,6 +35,7 @@ class DiagnosticsView extends StatelessWidget {
     required this.onRunAudioProbe,
     required this.onStartUdpProbe,
     required this.onStopUdpProbe,
+    required this.onExportLatencyTrace,
   });
 
   final FfiEngineSnapshot snapshot;
@@ -49,6 +52,7 @@ class DiagnosticsView extends StatelessWidget {
   final VoidCallback onRunAudioProbe;
   final VoidCallback onStartUdpProbe;
   final VoidCallback onStopUdpProbe;
+  final Future<String> Function() onExportLatencyTrace;
 
   String? get _formattedProbeOutput {
     if (audioProbeError case final err?) return err;
@@ -196,7 +200,13 @@ class DiagnosticsView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: sectionGap,
           children: [
-            // 1. Engine Singleton & Local Network
+            // 1. Per-stage Latency Breakdown & Trace Export
+            LatencyBreakdownCard(
+              snapshot: snapshot,
+              onExportLatencyTrace: onExportLatencyTrace,
+            ),
+
+            // 2. Engine Singleton & Local Network
             SectionCard(
               info: const Info(label: '引擎与网络', glyph: DriftlessGlyphs.network),
               actions: [

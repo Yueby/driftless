@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:driftless/src/rust/api.dart';
 import 'package:driftless/src/ui/appearance_state.dart';
 import 'package:driftless/src/ui/appearance_view.dart';
@@ -29,6 +31,16 @@ FfiEngineSnapshot _snapshot({
   double jitterMaxMs = 0,
   double maxGapMs = 0,
   double? clockSkewPpm,
+  String? role,
+  double estimatedE2ELatencyMs = 18,
+  double latSenderMs = 0,
+  double latWireMs = 0,
+  double latJitterBufferMs = 0,
+  double latSinkQueueMs = 0,
+  double latResamplerMs = 0,
+  double latOutputMs = 0,
+  String? aaudioSharingMode,
+  int aaudioBurstFrames = 0,
 }) => FfiEngineSnapshot(
   instanceId: BigInt.from(42),
   state: state,
@@ -45,7 +57,7 @@ FfiEngineSnapshot _snapshot({
   bindAddr: bindAddr,
   reconnectAttempt: 0,
   playbackMuted: false,
-  role: platform == 'android' ? 'receiver' : 'sender',
+  role: role ?? (platform == 'android' ? 'receiver' : 'sender'),
   transportMode: 'udp',
   captureMode: 'process_loopback',
   srcSampleRate: 48000,
@@ -58,19 +70,20 @@ FfiEngineSnapshot _snapshot({
   driftPpm: 0,
   rttMs: 2,
   outputLatencyMs: 8,
-  estimatedE2ELatencyMs: 18,
-  latWireMs: 0,
-  latJitterBufferMs: 0,
-  latSinkQueueMs: 0,
-  latResamplerMs: 0,
-  latOutputMs: 0,
-  latSenderMs: 0,
+  estimatedE2ELatencyMs: estimatedE2ELatencyMs,
+  latWireMs: latWireMs,
+  latJitterBufferMs: latJitterBufferMs,
+  latSinkQueueMs: latSinkQueueMs,
+  latResamplerMs: latResamplerMs,
+  latOutputMs: latOutputMs,
+  latSenderMs: latSenderMs,
   underruns: BigInt.zero,
   overruns: BigInt.zero,
   packetsSent: BigInt.from(1200),
   rmsDbfs: -24,
   peakDbfs: -6,
-  aaudioBurstFrames: 0,
+  aaudioSharingMode: aaudioSharingMode,
+  aaudioBurstFrames: aaudioBurstFrames,
   encrypted: encrypted,
   sasCode: sasCode,
   localDeviceName: localDeviceName,
@@ -338,7 +351,7 @@ void main() {
             receiverPortController: portCtrl,
             targetBufferMs: 24,
             adaptiveJitterEnabled: true,
-            receiverTryExclusive: true,
+              receiverTryExclusive: true,
             captureMode: 'process_loopback',
             sampleFormat: 's24',
             redundancyMode: 'auto',
@@ -360,7 +373,7 @@ void main() {
             onReceiverPortChanged: (_) {},
             onBufferPresetChanged: (_) {},
             onAdaptiveJitterChanged: (_) {},
-            onTryExclusiveChanged: (_) {},
+              onTryExclusiveChanged: (_) {},
             onRefreshIps: () {},
             onCaptureModeChanged: (_) {},
             onDeviceChanged: (_) {},
@@ -468,6 +481,7 @@ void main() {
           onRunAudioProbe: () {},
           onStartUdpProbe: () {},
           onStopUdpProbe: () {},
+          onExportLatencyTrace: () async => '',
         ),
       );
 
@@ -481,6 +495,8 @@ void main() {
       expect(find.textContaining('在 AAudio / WASAPI 探测时'), findsNothing);
       expect(find.byType(MetricTile), findsNWidgets(4));
       expect(find.byType(KeyValueRow), findsWidgets);
+      expect(find.text('延迟构成'), findsOneWidget);
+      expect(find.text('导出延迟记录'), findsNothing);
 
       await tester.pumpWidget(
         buildDiag(probeSummary: '{"sample_rate":48000}', active: true),
@@ -490,6 +506,247 @@ void main() {
       expect(find.textContaining('"sample_rate": 48000'), findsOneWidget);
       expect(find.text('监听中'), findsOneWidget);
       expect(find.text('停止探针'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'DiagnosticsView renders 6-stage latency breakdown in path order, highlights largest stage, and handles zero/missing stages',
+    (tester) async {
+      final udpPort = TextEditingController(text: '19480');
+      addTearDown(udpPort.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // Active Android receiver with all 6 stages populated (1.35x text scale for narrow layout check)
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(412, 915),
+          textScale: 1.35,
+          child: DiagnosticsView(
+            snapshot: _snapshot(
+              state: 'ReceivingStreaming',
+              platform: 'android',
+              estimatedE2ELatencyMs: 42.5,
+              latSenderMs: 3.2,
+              latWireMs: 1.8,
+              latJitterBufferMs: 18.5,
+              latSinkQueueMs: 6.0,
+              latResamplerMs: 2.0,
+              latOutputMs: 11.0,
+              aaudioSharingMode: 'Exclusive',
+              aaudioBurstFrames: 96,
+            ),
+            instanceId: BigInt.from(42),
+            localIps: const ['192.168.31.168'],
+            networkError: null,
+            probeTryExclusive: false,
+            audioProbeBusy: false,
+            audioProbeError: null,
+            udpPortController: udpPort,
+            udpMessage: null,
+            onRefreshNetwork: () {},
+            onProbeTryExclusiveChanged: (_) {},
+            onRunAudioProbe: () {},
+            onStartUdpProbe: () {},
+            onStopUdpProbe: () {},
+            onExportLatencyTrace: () async => 'traces/latency-1.csv',
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('预估端到端'), findsOneWidget);
+      expect(find.text('42.5'), findsOneWidget);
+      expect(find.text('AAudio · Exclusive · 96f'), findsOneWidget);
+      expect(find.text('最大'), findsOneWidget);
+      expect(find.text('导出延迟记录'), findsOneWidget);
+
+      const orderedStages = ['采集端', '网络', '抖动缓冲', '输出队列', '重采样', '输出设备'];
+      double previousY = -1;
+      for (final stage in orderedStages) {
+        final finder = find.text(stage);
+        expect(finder, findsOneWidget);
+        final y = tester.getTopLeft(finder).dy;
+        expect(y, greaterThan(previousY));
+        previousY = y;
+      }
+
+      expect(find.text('3.2 ms'), findsOneWidget);
+      expect(find.text('1.8 ms'), findsOneWidget);
+      expect(find.text('18.5 ms'), findsOneWidget);
+      expect(find.text('6.0 ms'), findsOneWidget);
+      expect(find.text('2.0 ms'), findsOneWidget);
+      expect(find.text('11.0 ms'), findsOneWidget);
+
+      // Windows sender with partial stages (receiver-side stages 0 / unavailable)
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(412, 915),
+          child: DiagnosticsView(
+            snapshot: _snapshot(
+              state: 'Sending',
+              platform: 'windows',
+              estimatedE2ELatencyMs: 20.0,
+              latSenderMs: 4.5,
+              latWireMs: 0,
+              latJitterBufferMs: 0,
+              latSinkQueueMs: 0,
+              latResamplerMs: 0,
+              latOutputMs: 9.5,
+            ),
+            instanceId: BigInt.from(42),
+            localIps: const ['192.168.31.10'],
+            networkError: null,
+            probeTryExclusive: false,
+            audioProbeBusy: false,
+            audioProbeError: null,
+            udpPortController: udpPort,
+            udpMessage: null,
+            onRefreshNetwork: () {},
+            onProbeTryExclusiveChanged: (_) {},
+            onRunAudioProbe: () {},
+            onStartUdpProbe: () {},
+            onStopUdpProbe: () {},
+            onExportLatencyTrace: () async => '',
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('20.0'), findsOneWidget);
+      expect(find.text('4.5 ms'), findsOneWidget);
+      expect(find.text('9.5 ms'), findsOneWidget);
+      expect(find.text('最大'), findsOneWidget);
+      // Export button hidden on Windows sender
+      expect(find.text('导出延迟记录'), findsNothing);
+      // Missing stages show '—'
+      expect(find.text('—'), findsAtLeastNWidgets(4));
+
+      // Idle receiver: total and all 6 stages show '—', no '最大' highlight
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(412, 915),
+          child: DiagnosticsView(
+            snapshot: _snapshot(
+              state: 'Idle',
+              platform: 'android',
+              estimatedE2ELatencyMs: 18.0,
+              latSenderMs: 3.0,
+            ),
+            instanceId: BigInt.from(42),
+            localIps: const ['192.168.31.168'],
+            networkError: null,
+            probeTryExclusive: false,
+            audioProbeBusy: false,
+            audioProbeError: null,
+            udpPortController: udpPort,
+            udpMessage: null,
+            onRefreshNetwork: () {},
+            onProbeTryExclusiveChanged: (_) {},
+            onRunAudioProbe: () {},
+            onStartUdpProbe: () {},
+            onStopUdpProbe: () {},
+            onExportLatencyTrace: () async => '',
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('18.0'), findsNothing);
+      expect(find.text('3.0 ms'), findsNothing);
+      expect(find.text('最大'), findsNothing);
+      expect(find.text('导出延迟记录'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'DiagnosticsView latency trace export prevents double-tap and displays success path and friendly errors',
+    (tester) async {
+      final udpPort = TextEditingController(text: '19480');
+      addTearDown(udpPort.dispose);
+
+      var exportCalls = 0;
+      late Future<String> Function() exportHandler;
+
+      Widget buildReceiverDiag() => _wrap(
+        size: const Size(412, 915),
+        child: DiagnosticsView(
+          snapshot: _snapshot(
+            state: 'ReceivingStreaming',
+            platform: 'android',
+            estimatedE2ELatencyMs: 30.0,
+            latJitterBufferMs: 20.0,
+            latOutputMs: 10.0,
+          ),
+          instanceId: BigInt.from(42),
+          localIps: const ['192.168.31.168'],
+          networkError: null,
+          probeTryExclusive: false,
+          audioProbeBusy: false,
+          audioProbeError: null,
+          udpPortController: udpPort,
+          udpMessage: null,
+          onRefreshNetwork: () {},
+          onProbeTryExclusiveChanged: (_) {},
+          onRunAudioProbe: () {},
+          onStartUdpProbe: () {},
+          onStopUdpProbe: () {},
+          onExportLatencyTrace: () {
+            exportCalls++;
+            return exportHandler();
+          },
+        ),
+      );
+
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // 1) In-flight export prevents double-taps, then shows written CSV path
+      final completer = Completer<String>();
+      exportHandler = () => completer.future;
+
+      await tester.pumpWidget(buildReceiverDiag());
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final exportBtn = find.text('导出延迟记录');
+      expect(exportBtn, findsOneWidget);
+      await tester.tap(exportBtn);
+      await tester.pump();
+
+      expect(exportCalls, 1);
+      expect(find.text('导出中…'), findsOneWidget);
+
+      // Tapping again while exporting must not trigger a second call
+      await tester.tap(find.text('导出中…'), warnIfMissed: false);
+      await tester.pump();
+      expect(exportCalls, 1);
+
+      const expectedPath =
+          '/data/user/0/com.example.driftless/files/traces/latency-1700000000.csv';
+      completer.complete(expectedPath);
+      await tester.pumpAndSettle();
+
+      expect(find.text('已导出 CSV'), findsOneWidget);
+      expect(find.text(expectedPath), findsOneWidget);
+      expect(find.text('导出延迟记录'), findsOneWidget);
+
+      // 2) Missing trace error renders friendly Chinese message
+      exportHandler = () async =>
+          throw 'no receiver latency trace is available';
+      await tester.tap(find.text('导出延迟记录'));
+      await tester.pumpAndSettle();
+
+      expect(exportCalls, 2);
+      expect(find.text('暂无可导出的延迟记录，请先接收音频。'), findsOneWidget);
+
+      // 3) Unexpected error renders formatted error message
+      exportHandler = () async => throw '磁盘空间不足';
+      await tester.tap(find.text('导出延迟记录'));
+      await tester.pumpAndSettle();
+
+      expect(exportCalls, 3);
+      expect(find.text('导出失败：磁盘空间不足'), findsOneWidget);
     },
   );
 }
