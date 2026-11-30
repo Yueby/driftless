@@ -377,6 +377,7 @@ class FfiEngineSnapshot {
   final double peakDbfs;
   final String? aaudioSharingMode;
   final int aaudioBurstFrames;
+  final bool audioPriorityDenied;
   final bool encrypted;
   final String? sasCode;
   final String? peerName;
@@ -441,6 +442,7 @@ class FfiEngineSnapshot {
     required this.peakDbfs,
     this.aaudioSharingMode,
     required this.aaudioBurstFrames,
+    required this.audioPriorityDenied,
     required this.encrypted,
     this.sasCode,
     this.peerName,
@@ -510,6 +512,7 @@ class FfiEngineSnapshot {
       peakDbfs.hashCode ^
       aaudioSharingMode.hashCode ^
       aaudioBurstFrames.hashCode ^
+      audioPriorityDenied.hashCode ^
       encrypted.hashCode ^
       sasCode.hashCode ^
       peerName.hashCode ^
@@ -578,6 +581,7 @@ class FfiEngineSnapshot {
           peakDbfs == other.peakDbfs &&
           aaudioSharingMode == other.aaudioSharingMode &&
           aaudioBurstFrames == other.aaudioBurstFrames &&
+          audioPriorityDenied == other.audioPriorityDenied &&
           encrypted == other.encrypted &&
           sasCode == other.sasCode &&
           peerName == other.peerName &&

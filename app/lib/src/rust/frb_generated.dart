@@ -1099,8 +1099,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FfiEngineSnapshot dco_decode_ffi_engine_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 62)
-      throw Exception('unexpected arr length: expect 62 but see ${arr.length}');
+    if (arr.length != 63)
+      throw Exception('unexpected arr length: expect 63 but see ${arr.length}');
     return FfiEngineSnapshot(
       instanceId: dco_decode_u_64(arr[0]),
       state: dco_decode_String(arr[1]),
@@ -1146,28 +1146,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       peakDbfs: dco_decode_f_32(arr[41]),
       aaudioSharingMode: dco_decode_opt_String(arr[42]),
       aaudioBurstFrames: dco_decode_u_32(arr[43]),
-      encrypted: dco_decode_bool(arr[44]),
-      sasCode: dco_decode_opt_String(arr[45]),
-      peerName: dco_decode_opt_String(arr[46]),
-      localDeviceName: dco_decode_String(arr[47]),
-      localFingerprint: dco_decode_String(arr[48]),
-      pendingPair: dco_decode_opt_box_autoadd_ffi_pending_pair(arr[49]),
+      audioPriorityDenied: dco_decode_bool(arr[44]),
+      encrypted: dco_decode_bool(arr[45]),
+      sasCode: dco_decode_opt_String(arr[46]),
+      peerName: dco_decode_opt_String(arr[47]),
+      localDeviceName: dco_decode_String(arr[48]),
+      localFingerprint: dco_decode_String(arr[49]),
+      pendingPair: dco_decode_opt_box_autoadd_ffi_pending_pair(arr[50]),
       awaitingPairConfirmation: dco_decode_opt_box_autoadd_ffi_awaiting_pair(
-        arr[50],
-      ),
-      lastPairedPeer: dco_decode_opt_box_autoadd_ffi_paired_peer_notice(
         arr[51],
       ),
-      adaptiveJitterEnabled: dco_decode_bool(arr[52]),
-      multiDevicePolicy: dco_decode_String(arr[53]),
-      adaptiveTargetMs: dco_decode_f_64(arr[54]),
-      screenOff: dco_decode_bool(arr[55]),
-      redundancyMode: dco_decode_String(arr[56]),
-      redundancyActive: dco_decode_bool(arr[57]),
-      redundancyRecovered: dco_decode_u_64(arr[58]),
-      qosActive: dco_decode_bool(arr[59]),
-      audioRouteName: dco_decode_opt_String(arr[60]),
-      isBluetoothRoute: dco_decode_bool(arr[61]),
+      lastPairedPeer: dco_decode_opt_box_autoadd_ffi_paired_peer_notice(
+        arr[52],
+      ),
+      adaptiveJitterEnabled: dco_decode_bool(arr[53]),
+      multiDevicePolicy: dco_decode_String(arr[54]),
+      adaptiveTargetMs: dco_decode_f_64(arr[55]),
+      screenOff: dco_decode_bool(arr[56]),
+      redundancyMode: dco_decode_String(arr[57]),
+      redundancyActive: dco_decode_bool(arr[58]),
+      redundancyRecovered: dco_decode_u_64(arr[59]),
+      qosActive: dco_decode_bool(arr[60]),
+      audioRouteName: dco_decode_opt_String(arr[61]),
+      isBluetoothRoute: dco_decode_bool(arr[62]),
     );
   }
 
@@ -1550,6 +1551,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_peakDbfs = sse_decode_f_32(deserializer);
     var var_aaudioSharingMode = sse_decode_opt_String(deserializer);
     var var_aaudioBurstFrames = sse_decode_u_32(deserializer);
+    var var_audioPriorityDenied = sse_decode_bool(deserializer);
     var var_encrypted = sse_decode_bool(deserializer);
     var var_sasCode = sse_decode_opt_String(deserializer);
     var var_peerName = sse_decode_opt_String(deserializer);
@@ -1618,6 +1620,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       peakDbfs: var_peakDbfs,
       aaudioSharingMode: var_aaudioSharingMode,
       aaudioBurstFrames: var_aaudioBurstFrames,
+      audioPriorityDenied: var_audioPriorityDenied,
       encrypted: var_encrypted,
       sasCode: var_sasCode,
       peerName: var_peerName,
@@ -2069,6 +2072,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_32(self.peakDbfs, serializer);
     sse_encode_opt_String(self.aaudioSharingMode, serializer);
     sse_encode_u_32(self.aaudioBurstFrames, serializer);
+    sse_encode_bool(self.audioPriorityDenied, serializer);
     sse_encode_bool(self.encrypted, serializer);
     sse_encode_opt_String(self.sasCode, serializer);
     sse_encode_opt_String(self.peerName, serializer);

@@ -115,6 +115,12 @@ class DiagnosticsView extends StatelessWidget {
         value: routeText,
         valueColor: snapshot.isBluetoothRoute ? cs.warning : null,
       ),
+      if (snapshot.audioPriorityDenied)
+        KeyValueRow(
+          label: '音频线程优先级',
+          value: '系统拒绝提升，可能增加断音',
+          valueColor: cs.warning,
+        ),
       KeyValueRow(
         label: '加密状态',
         value: encryptionText,

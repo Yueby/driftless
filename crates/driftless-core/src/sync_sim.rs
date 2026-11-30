@@ -579,6 +579,37 @@ fn wifi_queue_returns_to_target_after_burst_delivery() {
     }
 }
 
+#[test]
+fn usb_tcp_batched_arrival_neither_starves_nor_fights_catch_up() {
+    // TCP over USB delivers audio in 10 ms batches. Steady batching must not trigger catch-up.
+    let mut input = synthetic(Wifi::CleanLan, 30);
+    input.config.transport = MediaTransport::TcpFramed;
+    for arrival in &mut input.arrivals {
+        arrival.time = arrival.time.div_ceil(10_000) * 10_000;
+    }
+    let steady = simulate(&input);
+    assert_eq!(steady.underruns, 0);
+    assert_eq!((steady.catch_up_secs, steady.hard_drops), (0.0, 0));
+    assert!(steady.mean_ms < 40.0, "mean {:.2} ms", steady.mean_ms);
+
+    // A 25 ms USB stall releases its backlog in one go; catch-up drains it without dropping audio.
+    const RELEASE_US: u64 = 3_000_000;
+    for arrival in &mut input.arrivals {
+        if arrival.time < RELEASE_US {
+            arrival.time = (arrival.time + 25_000).min(RELEASE_US);
+        }
+    }
+    let mut late_excess_ms = f64::NEG_INFINITY;
+    let stalled = simulate_observing(&input, |now, depth, applied| {
+        if now >= RELEASE_US + 9_000_000 {
+            late_excess_ms = late_excess_ms.max(depth - applied);
+        }
+    });
+    assert_eq!((stalled.underruns, stalled.hard_drops), (0, 0));
+    assert!(stalled.catch_up_secs > 0.0);
+    assert!(late_excess_ms <= 12.0, "{late_excess_ms:.2} ms excess");
+}
+
 fn print_report(name: &str, report: Report) {
     println!(
         "| {name:<19} | {:>7.2} | {:>7.2} | {:>7.2} | {:>9.2} | {:>9} | {:>4} | {:>4} | {:>10.2} | {:>10} |",

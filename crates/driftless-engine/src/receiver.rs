@@ -30,6 +30,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const CHANNELS: usize = 2;
+
+/// Set when the OS refuses to raise a receiver thread's priority; published in the snapshot.
+static PRIORITY_DENIED: AtomicBool = AtomicBool::new(false);
+
+/// Raises the calling receiver thread's priority and records a refusal for diagnostics.
+fn raise_receiver_thread_priority() {
+    #[cfg(target_os = "android")]
+    if driftless_platform_android::raise_audio_thread_priority().is_err() {
+        PRIORITY_DENIED.store(true, Ordering::Relaxed);
+    }
+}
+
 const HEADLESS_BURST: usize = 192;
 const DSP_INTERVAL: Duration = Duration::from_millis(1);
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(50);
@@ -259,8 +271,7 @@ pub(super) fn start(
     let worker = Worker::spawn("audio-receiver-control", move |stop| {
         // Over USB this thread also reads the framed TCP media stream, so late wake-ups show up as
         // bursty packet arrival and extra buffering.
-        #[cfg(target_os = "android")]
-        let _ = driftless_platform_android::raise_audio_thread_priority();
+        raise_receiver_thread_priority();
         let result = run(&listener, udp, udp_port, &config, &receiver, stop, &ready);
         if let Err(error) = result {
             let _ = ready.try_send(Err(io::Error::new(error.kind(), error.to_string())));
@@ -312,8 +323,7 @@ fn run(
         let (headless_rate, try_exclusive) = (config.headless_sink_rate, config.try_exclusive);
         Worker::spawn("audio-dsp", move |stop| {
             // The DSP loop refills an 8 ms AAudio ring; any scheduling stall becomes an underrun.
-            #[cfg(target_os = "android")]
-            let _ = driftless_platform_android::raise_audio_thread_priority();
+            raise_receiver_thread_priority();
             let mut sink = match Sink::open(headless_rate, try_exclusive, 2048) {
                 Ok(sink) => sink,
                 Err(error) => {
@@ -341,8 +351,7 @@ fn run(
     let media = {
         let receiver = Arc::clone(receiver);
         Worker::spawn("audio-udp-rx", move |stop| {
-            #[cfg(target_os = "android")]
-            let _ = driftless_platform_android::raise_audio_thread_priority();
+            raise_receiver_thread_priority();
             receive_media(&udp, &receiver, session_rx, packet_tx, stop)
         })?
     };
@@ -1233,7 +1242,9 @@ fn process_audio(receiver: &Receiver, sink: &mut Sink, dsp: &mut Dsp, dt: f64) -
         if sink.producer.slots() < out_count {
             break;
         }
-        let in_count = {
+        // Concealment analysis (pitch search) is too heavy to run while holding the session
+        // lock, which the network thread needs to insert late packets.
+        let (in_count, conceal) = {
             let mut session = receiver.session.lock().unwrap();
             let Some(session) = session
                 .as_mut()
@@ -1258,8 +1269,7 @@ fn process_audio(receiver: &Receiver, sink: &mut Sink, dsp: &mut Dsp, dt: f64) -
                 if !dsp.concealer.in_episode() {
                     session.jitter.note_concealment();
                 }
-                dsp.concealer.conceal(&mut dsp.input[..in_count]);
-                in_count
+                (in_count, true)
             } else {
                 if available < in_frames && (queued != 0 || !session.jitter.is_playing()) {
                     if queued == 0 {
@@ -1284,9 +1294,12 @@ fn process_audio(receiver: &Receiver, sink: &mut Sink, dsp: &mut Dsp, dt: f64) -
                         break;
                     }
                 }
-                in_count
+                (in_count, false)
             }
         };
+        if conceal {
+            dsp.concealer.conceal(&mut dsp.input[..in_count]);
+        }
         let (consumed, produced) = dsp
             .resampler
             .process_interleaved(&dsp.input[..in_count], &mut dsp.output[..out_count])
@@ -1324,6 +1337,7 @@ fn frame_ms(frames: usize, rate: u32) -> f64 {
 fn publish_output(status: &mut Status, info: &OutputInfo) {
     status.snapshot.dst_sample_rate = info.rate;
     status.snapshot.aaudio_burst_frames = info.burst as u32;
+    status.snapshot.audio_priority_denied = PRIORITY_DENIED.load(Ordering::Relaxed);
     status
         .snapshot
         .aaudio_sharing_mode

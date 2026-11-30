@@ -20,9 +20,9 @@ const _settingsCaptureModeSegments = <(String, String)>[
 ];
 
 const _settingsFormatSegments = <(String, String)>[
-  ('s24', '24-bit'),
-  ('f32', '32-bit'),
   ('s16', '16-bit'),
+  ('s24', '24-bit'),
+  ('f32', '32-bit（默认）'),
 ];
 
 const _settingsRedundancySegments = <(String, String)>[

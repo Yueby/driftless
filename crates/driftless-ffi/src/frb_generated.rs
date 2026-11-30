@@ -1147,6 +1147,7 @@ impl SseDecode for crate::api::FfiEngineSnapshot {
         let mut var_peakDbfs = <f32>::sse_decode(deserializer);
         let mut var_aaudioSharingMode = <Option<String>>::sse_decode(deserializer);
         let mut var_aaudioBurstFrames = <u32>::sse_decode(deserializer);
+        let mut var_audioPriorityDenied = <bool>::sse_decode(deserializer);
         let mut var_encrypted = <bool>::sse_decode(deserializer);
         let mut var_sasCode = <Option<String>>::sse_decode(deserializer);
         let mut var_peerName = <Option<String>>::sse_decode(deserializer);
@@ -1212,6 +1213,7 @@ impl SseDecode for crate::api::FfiEngineSnapshot {
             peak_dbfs: var_peakDbfs,
             aaudio_sharing_mode: var_aaudioSharingMode,
             aaudio_burst_frames: var_aaudioBurstFrames,
+            audio_priority_denied: var_audioPriorityDenied,
             encrypted: var_encrypted,
             sas_code: var_sasCode,
             peer_name: var_peerName,
@@ -1687,6 +1689,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::FfiEngineSnapshot {
             self.peak_dbfs.into_into_dart().into_dart(),
             self.aaudio_sharing_mode.into_into_dart().into_dart(),
             self.aaudio_burst_frames.into_into_dart().into_dart(),
+            self.audio_priority_denied.into_into_dart().into_dart(),
             self.encrypted.into_into_dart().into_dart(),
             self.sas_code.into_into_dart().into_dart(),
             self.peer_name.into_into_dart().into_dart(),
@@ -1937,6 +1940,7 @@ impl SseEncode for crate::api::FfiEngineSnapshot {
         <f32>::sse_encode(self.peak_dbfs, serializer);
         <Option<String>>::sse_encode(self.aaudio_sharing_mode, serializer);
         <u32>::sse_encode(self.aaudio_burst_frames, serializer);
+        <bool>::sse_encode(self.audio_priority_denied, serializer);
         <bool>::sse_encode(self.encrypted, serializer);
         <Option<String>>::sse_encode(self.sas_code, serializer);
         <Option<String>>::sse_encode(self.peer_name, serializer);

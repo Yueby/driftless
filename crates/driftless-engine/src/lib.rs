@@ -97,6 +97,8 @@ pub struct EngineSnapshot {
     pub peak_dbfs: f32,
     pub aaudio_sharing_mode: Option<String>,
     pub aaudio_burst_frames: u32,
+    /// True when the OS refused to raise a receiver audio thread's priority (Android only).
+    pub audio_priority_denied: bool,
     pub encrypted: bool,
     pub sas_code: Option<String>,
     pub peer_name: Option<String>,
@@ -164,6 +166,7 @@ impl Default for EngineSnapshot {
             peak_dbfs: -120.0,
             aaudio_sharing_mode: None,
             aaudio_burst_frames: 0,
+            audio_priority_denied: false,
             encrypted: false,
             sas_code: None,
             peer_name: None,

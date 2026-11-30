@@ -41,6 +41,7 @@ FfiEngineSnapshot _snapshot({
   double latOutputMs = 0,
   String? aaudioSharingMode,
   int aaudioBurstFrames = 0,
+  bool audioPriorityDenied = false,
 }) => FfiEngineSnapshot(
   instanceId: BigInt.from(42),
   state: state,
@@ -84,6 +85,7 @@ FfiEngineSnapshot _snapshot({
   peakDbfs: -6,
   aaudioSharingMode: aaudioSharingMode,
   aaudioBurstFrames: aaudioBurstFrames,
+  audioPriorityDenied: audioPriorityDenied,
   encrypted: encrypted,
   sasCode: sasCode,
   localDeviceName: localDeviceName,
@@ -508,6 +510,51 @@ void main() {
       expect(find.text('停止探针'), findsOneWidget);
     },
   );
+
+  testWidgets('DiagnosticsView warns only when thread priority was denied', (
+    tester,
+  ) async {
+    final udpPort = TextEditingController(text: '19480');
+    addTearDown(udpPort.dispose);
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    Future<void> pumpWith(bool denied) async {
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(412, 915),
+          child: DiagnosticsView(
+            snapshot: _snapshot(
+              state: 'ReceivingStreaming',
+              platform: 'android',
+              audioPriorityDenied: denied,
+            ),
+            instanceId: BigInt.from(42),
+            localIps: const [],
+            networkError: null,
+            probeTryExclusive: false,
+            audioProbeBusy: false,
+            audioProbeError: null,
+            udpPortController: udpPort,
+            udpMessage: null,
+            onRefreshNetwork: () {},
+            onProbeTryExclusiveChanged: (_) {},
+            onRunAudioProbe: () {},
+            onStartUdpProbe: () {},
+            onStopUdpProbe: () {},
+            onExportLatencyTrace: () async => 'traces/latency-1.csv',
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+
+    await pumpWith(false);
+    expect(find.text('音频线程优先级'), findsNothing);
+    await pumpWith(true);
+    expect(find.text('音频线程优先级'), findsOneWidget);
+    expect(find.text('系统拒绝提升，可能增加断音'), findsOneWidget);
+  });
 
   testWidgets(
     'DiagnosticsView renders 6-stage latency breakdown in path order, highlights largest stage, and handles zero/missing stages',
