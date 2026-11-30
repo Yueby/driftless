@@ -229,6 +229,7 @@ impl JitterBuffer {
         slot.seq = Some(seq);
         self.buffered_frames += packet_frames;
         self.starvation_wait_secs = None;
+        self.concealment_wait_secs = None;
         if header.flags & flags::DUPLICATE != 0 {
             self.redundancy_recovered += 1;
         }
@@ -1402,6 +1403,21 @@ mod tests {
         assert_eq!(buffer.update_starvations(0.003), 1);
         assert_eq!(buffer.update_starvations(0.030), 1);
         assert_eq!(buffer.underruns(), 2);
+    }
+
+    #[test]
+    fn only_sustained_concealed_dry_out_counts() {
+        let mut buffer = JitterBuffer::new(FORMAT, 3, 1.0);
+        buffer.note_concealment();
+        buffer.update_starvations(0.004);
+        push(&mut buffer, 0, 0.5);
+        buffer.update_starvations(0.004);
+        assert_eq!(buffer.concealed_starvations(), 0);
+        buffer.note_concealment();
+        buffer.update_starvations(0.003);
+        buffer.update_starvations(0.003);
+        assert_eq!(buffer.concealed_starvations(), 1);
+        assert_eq!(buffer.concealments(), 2);
     }
 
     #[test]

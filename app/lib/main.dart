@@ -766,6 +766,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     setState(() => _settings.pauseOnNoisy = enabled);
     _persistSettings();
   }
+
   void _onMultiDevicePolicyChanged(String policy) {
     try {
       setMultiDevicePolicy(policy: policy);

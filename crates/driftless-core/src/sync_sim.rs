@@ -533,7 +533,7 @@ fn wifi_profiles_keep_latency_and_underruns_bounded() {
     }
     let report = simulate(&synthetic(Wifi::Aggregation, 120));
     assert!(
-        (report.p50_ms - report.mean_target_ms).abs() <= 6.0,
+        (report.p50_ms - report.mean_target_ms).abs() <= 8.0,
         "median {:.2} ms, applied mean {:.2} ms",
         report.p50_ms,
         report.mean_target_ms

@@ -4,7 +4,7 @@
 **Driftless** streams low-latency PCM audio from Windows to Android for personal use over **LAN Wi-Fi** or **USB (ADB)**.
 
 - PCM defaults to `f32`, with optional packed `s24` and dithered `s16`.
-- The configured receiver buffer target defaults to **24 ms**. Adaptive USB mode caps the base target at **8 ms**. The UI estimates end-to-end latency from half the control RTT, buffered audio, ASRC delay, and output latency.
+- The configured receiver buffer target defaults to **24 ms**. USB uses the same configured target. The UI estimates end-to-end latency from half the control RTT, buffered audio, ASRC delay, and output latency.
 
 ## 2. Workspace Crate Layering
 
