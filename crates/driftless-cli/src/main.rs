@@ -4,7 +4,8 @@ use driftless_core::protocol::{
 };
 use driftless_core::stats::IntervalHistogram;
 use driftless_engine::{
-    Engine, EngineState, MediaTransport, RedundancyMode, SampleFormat, SenderCaptureMode, SenderConfig,
+    Engine, EngineState, MediaTransport, RedundancyMode, SampleFormat, SenderCaptureMode,
+    SenderConfig,
 };
 use driftless_platform_win as win;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
@@ -144,20 +145,37 @@ fn audio_send(args: SendArgs) -> Result<()> {
     if args.device_index.is_some() && !matches!(args.mode, CaptureMode::Endpoint) {
         return Err("--device-index requires --mode endpoint".into());
     }
-    let target_addr = args.target
-        .or_else(|| args.usb_serial.as_ref().map(|_| (Ipv4Addr::LOCALHOST, 19480).into()))
+    let target_addr = args
+        .target
+        .or_else(|| {
+            args.usb_serial
+                .as_ref()
+                .map(|_| (Ipv4Addr::LOCALHOST, 19480).into())
+        })
         .ok_or("send requires --target or --usb-serial")?;
     let capture_mode = match args.mode {
         CaptureMode::Process => SenderCaptureMode::ProcessLoopback,
         CaptureMode::Endpoint => {
-            let device_id = args.device_index.map(|index| {
-                engine.list_render_endpoints()?.into_iter().nth(index)
-                    .map(|endpoint| endpoint.device_id)
-                    .ok_or_else(|| format!("device index {index} is out of range"))
-            }).transpose()?;
-            SenderCaptureMode::EndpointLoopback { device_id, shrink_period: true }
+            let device_id = args
+                .device_index
+                .map(|index| {
+                    engine
+                        .list_render_endpoints()?
+                        .into_iter()
+                        .nth(index)
+                        .map(|endpoint| endpoint.device_id)
+                        .ok_or_else(|| format!("device index {index} is out of range"))
+                })
+                .transpose()?;
+            SenderCaptureMode::EndpointLoopback {
+                device_id,
+                shrink_period: true,
+            }
         }
-        CaptureMode::Tone => SenderCaptureMode::TestTone { freq_hz: args.tone_hz, sample_rate: 48_000 },
+        CaptureMode::Tone => SenderCaptureMode::TestTone {
+            freq_hz: args.tone_hz,
+            sample_rate: 48_000,
+        },
     };
     let sample_format = match args.format {
         WireFormat::S24 => SampleFormat::S24Packed,
@@ -177,7 +195,11 @@ fn audio_send(args: SendArgs) -> Result<()> {
     ctrlc::set_handler(move || signal.store(true, Ordering::Release))?;
     engine.start_audio_sender(SenderConfig {
         target_addr,
-        media_transport: if args.tcp_media { MediaTransport::TcpFramed } else { MediaTransport::Udp },
+        media_transport: if args.tcp_media {
+            MediaTransport::TcpFramed
+        } else {
+            MediaTransport::Udp
+        },
         usb_serial: args.usb_serial,
         capture_mode,
         sample_format,
@@ -188,7 +210,10 @@ fn audio_send(args: SendArgs) -> Result<()> {
         mute_local_on_stream: false,
     })?;
     let snapshot = engine.snapshot();
-    let peer = snapshot.peer_name.as_deref().or(snapshot.peer_addr.as_deref());
+    let peer = snapshot
+        .peer_name
+        .as_deref()
+        .or(snapshot.peer_addr.as_deref());
     let sas = snapshot.sas_code.as_deref().filter(|_| snapshot.encrypted);
     println!(
         "peer {}  transport {}  encrypted {}{}  redundancy {}  QoS {}",
@@ -223,7 +248,10 @@ fn discover(duration_secs: u64) -> Result<()> {
         println!("No Driftless receivers found on LAN.");
         return Ok(());
     }
-    println!("{:>3}  {:<24}  {:<30}  {:<20}  Trusted", "#", "Name", "Address", "Fingerprint");
+    println!(
+        "{:>3}  {:<24}  {:<30}  {:<20}  Trusted",
+        "#", "Name", "Address", "Fingerprint"
+    );
     for (index, receiver) in receivers.iter().enumerate() {
         let host = &receiver.host;
         let port = receiver.port;
@@ -245,15 +273,24 @@ fn discover(duration_secs: u64) -> Result<()> {
     Ok(())
 }
 
-fn print_stream_stats(engine: &Engine, duration_secs: Option<u64>, interrupted: &AtomicBool) -> Result<()> {
+fn print_stream_stats(
+    engine: &Engine,
+    duration_secs: Option<u64>,
+    interrupted: &AtomicBool,
+) -> Result<()> {
     let start = Instant::now();
-    let end = duration_secs.map(|duration| deadline(start, duration)).transpose()?;
+    let end = duration_secs
+        .map(|duration| deadline(start, duration))
+        .transpose()?;
     let mut next = start + Duration::from_secs(1);
     while !interrupted.load(Ordering::Acquire) {
         let now = Instant::now();
         let snapshot = engine.snapshot();
         if snapshot.state == EngineState::Error {
-            return Err(snapshot.last_error.unwrap_or_else(|| "audio sender failed".into()).into());
+            return Err(snapshot
+                .last_error
+                .unwrap_or_else(|| "audio sender failed".into())
+                .into());
         }
         if now >= next {
             println!(
@@ -270,7 +307,11 @@ fn print_stream_stats(engine: &Engine, duration_secs: Option<u64>, interrupted: 
             break;
         }
         let until = end.map_or(next, |end| next.min(end));
-        thread::sleep(until.saturating_duration_since(now).min(Duration::from_millis(50)));
+        thread::sleep(
+            until
+                .saturating_duration_since(now)
+                .min(Duration::from_millis(50)),
+        );
     }
     Ok(())
 }

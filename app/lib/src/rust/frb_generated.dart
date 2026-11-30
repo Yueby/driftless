@@ -1187,13 +1187,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FfiUsbDevice dco_decode_ffi_usb_device(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return FfiUsbDevice(
       serial: dco_decode_String(arr[0]),
       model: dco_decode_String(arr[1]),
       state: dco_decode_String(arr[2]),
-      lanIps: dco_decode_list_String(arr[3]),
+      knownName: dco_decode_opt_String(arr[3]),
+      lanIps: dco_decode_list_String(arr[4]),
     );
   }
 
@@ -1654,11 +1655,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_serial = sse_decode_String(deserializer);
     var var_model = sse_decode_String(deserializer);
     var var_state = sse_decode_String(deserializer);
+    var var_knownName = sse_decode_opt_String(deserializer);
     var var_lanIps = sse_decode_list_String(deserializer);
     return FfiUsbDevice(
       serial: var_serial,
       model: var_model,
       state: var_state,
+      knownName: var_knownName,
       lanIps: var_lanIps,
     );
   }
@@ -2086,6 +2089,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.serial, serializer);
     sse_encode_String(self.model, serializer);
     sse_encode_String(self.state, serializer);
+    sse_encode_opt_String(self.knownName, serializer);
     sse_encode_list_String(self.lanIps, serializer);
   }
 

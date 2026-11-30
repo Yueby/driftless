@@ -101,17 +101,27 @@ abstract final class DriftlessGlyphs {
   ]);
 
   /// Buffer / tuning horizontal sliders.
+  /// Track segments terminate cleanly at each knob's stroke centerline so the
+  /// horizontal rails never cross through the hollow knob circles.
   static const sliders = Glyph([
     GlyphPolyline([
-      GlyphVertex(4, 7),
-      GlyphVertex(20, 7),
+      GlyphVertex(3.8, 7.5),
+      GlyphVertex(6.7, 7.5),
     ], role: GlyphRole.line),
-    GlyphCircle(9.5, 7, 2.1, role: GlyphRole.body),
     GlyphPolyline([
-      GlyphVertex(4, 17),
-      GlyphVertex(20, 17),
+      GlyphVertex(11.7, 7.5),
+      GlyphVertex(20.2, 7.5),
     ], role: GlyphRole.line),
-    GlyphCircle(15.0, 17, 2.1, role: GlyphRole.body),
+    GlyphCircle(9.2, 7.5, 2.5, role: GlyphRole.body),
+    GlyphPolyline([
+      GlyphVertex(3.8, 16.5),
+      GlyphVertex(12.3, 16.5),
+    ], role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(17.3, 16.5),
+      GlyphVertex(20.2, 16.5),
+    ], role: GlyphRole.line),
+    GlyphCircle(14.8, 16.5, 2.5, role: GlyphRole.body),
   ]);
 
   /// Network / LAN broadcast arcs.

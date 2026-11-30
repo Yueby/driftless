@@ -118,7 +118,9 @@ impl SettingsStore {
         };
         if let Some(fields) = json.as_object_mut() {
             fields.retain(|field, value| match field.as_str() {
-                "receiver_port" => value.as_u64().is_some_and(|port| (1..=u64::from(u16::MAX)).contains(&port)),
+                "receiver_port" => value
+                    .as_u64()
+                    .is_some_and(|port| (1..=u64::from(u16::MAX)).contains(&port)),
                 "target_buffer_ms" => value.as_f64().is_some_and(|ms| validate_target(ms).is_ok()),
                 _ => true,
             });
@@ -129,7 +131,10 @@ impl SettingsStore {
 
     pub(crate) fn save(&mut self, next: AppSettings) -> io::Result<()> {
         if next.receiver_port == 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "receiver port must be nonzero"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "receiver port must be nonzero",
+            ));
         }
         validate_target(next.target_buffer_ms)?;
         if let Some(dir) = &self.storage_dir {

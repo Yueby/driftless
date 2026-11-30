@@ -131,9 +131,9 @@ impl JitterBuffer {
     }
 
     pub fn set_target_buffer_ms(&mut self, target_buffer_ms: f64) {
-        let frames =
-            (valid_target_ms(target_buffer_ms) * f64::from(self.format.sample_rate) / 1_000.0)
-                .ceil();
+        let frames = (valid_target_ms(target_buffer_ms) * f64::from(self.format.sample_rate)
+            / 1_000.0)
+            .ceil();
         let capacity = (usize::from(self.format.frames_per_packet) * SLOT_COUNT).max(1);
         self.target_buffer_frames = (frames as usize).clamp(1, capacity);
     }
@@ -166,9 +166,11 @@ impl JitterBuffer {
         if distance < 0 {
             if !self.can_prepend
                 || distance.unsigned_abs() as usize >= SLOT_COUNT
-                || self.slots.iter().filter_map(|slot| slot.seq).any(|queued| {
-                    queued.wrapping_sub(seq) as usize >= SLOT_COUNT
-                })
+                || self
+                    .slots
+                    .iter()
+                    .filter_map(|slot| slot.seq)
+                    .any(|queued| queued.wrapping_sub(seq) as usize >= SLOT_COUNT)
             {
                 return PushResult::TooOld;
             }
@@ -284,18 +286,20 @@ impl JitterBuffer {
             self.plc_history[start..start + channels].copy_from_slice(frame);
             self.plc_write_frame = (self.plc_write_frame + 1) % PLC_HISTORY_FRAMES;
         }
-        self.plc_history_frames = (self.plc_history_frames + frames.len() / channels)
-            .min(PLC_HISTORY_FRAMES);
+        self.plc_history_frames =
+            (self.plc_history_frames + frames.len() / channels).min(PLC_HISTORY_FRAMES);
     }
 
     fn conceal_frames(&self, out: &mut [f32], channels: usize, packet_frames: usize) {
         if self.plc_history_frames == 0 {
             return;
         }
-        let period = self.plc_history_frames.min(
-            (self.format.sample_rate as usize / 500).clamp(16, PLC_HISTORY_FRAMES),
-        );
-        let fade_frames = (self.format.sample_rate as usize / 250).max(4).min(packet_frames);
+        let period = self
+            .plc_history_frames
+            .min((self.format.sample_rate as usize / 500).clamp(16, PLC_HISTORY_FRAMES));
+        let fade_frames = (self.format.sample_rate as usize / 250)
+            .max(4)
+            .min(packet_frames);
         for (index, frame) in out.chunks_exact_mut(channels).enumerate() {
             let position = self.read_offset + index;
             if position >= fade_frames {
@@ -308,7 +312,8 @@ impl JitterBuffer {
                 let step = position % (2 * period);
                 let back = step.min(2 * period - 1 - step);
                 let start = ((self.plc_write_frame + PLC_HISTORY_FRAMES - 1 - back)
-                    % PLC_HISTORY_FRAMES) * PLC_CHANNELS;
+                    % PLC_HISTORY_FRAMES)
+                    * PLC_CHANNELS;
                 &self.plc_history[start..start + channels]
             } else {
                 &self.last_frame[..channels]
@@ -388,7 +393,11 @@ impl AdaptiveJitterController {
             base_target_ms,
             enabled,
             screen_off: false,
-            effective_target_ms: if enabled { base_target_ms.min(MAX_ADAPTIVE_TARGET_MS) } else { base_target_ms },
+            effective_target_ms: if enabled {
+                base_target_ms.min(MAX_ADAPTIVE_TARGET_MS)
+            } else {
+                base_target_ms
+            },
             last_underruns: 0,
             last_jitter_p99_ms: 0.0,
             clean_secs: 0.0,
@@ -430,7 +439,8 @@ impl AdaptiveJitterController {
             self.effective_target_ms = self.effective_target_ms.max(floor);
             self.clean_secs = 0.0;
             self.step_down_cooldown_secs = 0.0;
-        } else if self.clean_secs >= JITTER_CLEAN_SECS && self.effective_target_ms <= previous_floor {
+        } else if self.clean_secs >= JITTER_CLEAN_SECS && self.effective_target_ms <= previous_floor
+        {
             self.effective_target_ms = self.target_for_jitter(floor).min(previous_floor);
         }
     }
@@ -439,7 +449,8 @@ impl AdaptiveJitterController {
         if !self.enabled {
             self.base_target_ms
         } else if self.screen_off {
-            (self.base_target_ms + SCREEN_OFF_BOOST_MS).clamp(SCREEN_OFF_MIN_MS, MAX_ADAPTIVE_TARGET_MS)
+            (self.base_target_ms + SCREEN_OFF_BOOST_MS)
+                .clamp(SCREEN_OFF_MIN_MS, MAX_ADAPTIVE_TARGET_MS)
         } else {
             self.base_target_ms.min(MAX_ADAPTIVE_TARGET_MS)
         }
@@ -475,12 +486,16 @@ impl AdaptiveJitterController {
         }
 
         let floor = self.floor_ms();
-        self.last_jitter_p99_ms = if jitter_p99_ms.is_finite() { jitter_p99_ms } else { 0.0 };
+        self.last_jitter_p99_ms = if jitter_p99_ms.is_finite() {
+            jitter_p99_ms
+        } else {
+            0.0
+        };
         let delta = total_underruns.saturating_sub(self.last_underruns);
         self.last_underruns = total_underruns;
         if delta != 0 {
-            self.effective_target_ms = (self.effective_target_ms + 6.0 * delta.min(3) as f64)
-                .min(MAX_ADAPTIVE_TARGET_MS);
+            self.effective_target_ms =
+                (self.effective_target_ms + 6.0 * delta.min(3) as f64).min(MAX_ADAPTIVE_TARGET_MS);
         }
         let before_jitter = self.effective_target_ms;
         self.effective_target_ms = self.target_for_jitter(before_jitter);
@@ -499,8 +514,8 @@ impl AdaptiveJitterController {
                 self.step_down_cooldown_secs += decay_time;
                 let steps = (self.step_down_cooldown_secs / JITTER_DECAY_INTERVAL_SECS).floor();
                 self.step_down_cooldown_secs %= JITTER_DECAY_INTERVAL_SECS;
-                self.effective_target_ms = (self.effective_target_ms - JITTER_DECAY_STEP_MS * steps)
-                    .max(decay_floor);
+                self.effective_target_ms =
+                    (self.effective_target_ms - JITTER_DECAY_STEP_MS * steps).max(decay_floor);
             } else {
                 self.step_down_cooldown_secs = 0.0;
             }
@@ -580,8 +595,14 @@ impl ClockDriftController {
             self.window = window;
             self.update_skew();
         }
-        if self.minimum.is_none_or(|minimum| delay_us < minimum.delay_us) {
-            self.minimum = Some(EnvelopePoint { source_us, delay_us });
+        if self
+            .minimum
+            .is_none_or(|minimum| delay_us < minimum.delay_us)
+        {
+            self.minimum = Some(EnvelopePoint {
+                source_us,
+                delay_us,
+            });
         }
     }
 
@@ -593,8 +614,8 @@ impl ClockDriftController {
         let mut variance = 0.0;
         let mut covariance = 0.0;
         for point in self.minima.iter().flatten() {
-            if point.source_us < self.window.saturating_sub(ENVELOPE_WINDOWS as u64) as f64
-                * ENVELOPE_WINDOW_US
+            if point.source_us
+                < self.window.saturating_sub(ENVELOPE_WINDOWS as u64) as f64 * ENVELOPE_WINDOW_US
             {
                 continue;
             }
@@ -694,8 +715,8 @@ impl ClockOffsetEstimator {
             .checked_sub(t1_us)
             .zip(t3_us.checked_sub(t2_us))
             .and_then(|(elapsed, processing)| elapsed.checked_sub(processing));
-        let offset = ((i128::from(t2_us) - i128::from(t1_us))
-            + (i128::from(t3_us) - i128::from(t4_us))) / 2;
+        let offset =
+            ((i128::from(t2_us) - i128::from(t1_us)) + (i128::from(t3_us) - i128::from(t4_us))) / 2;
         if let (Some(rtt_us), Ok(offset_us)) = (rtt, i64::try_from(offset)) {
             self.measurements[self.next] = Some(ClockMeasurement { rtt_us, offset_us });
             self.next = (self.next + 1) % self.measurements.len();
@@ -747,7 +768,11 @@ mod tests {
     fn push(buffer: &mut JitterBuffer, seq: u32, value: f32) -> PushResult {
         let mut payload = [0; FORMAT.payload_bytes()];
         crate::pcm::f32_to_f32_le_bytes(&[value; 8], &mut payload);
-        buffer.push_packet(&header(seq), &payload, u64::from(buffer.buffered_frames() as u32) * 250)
+        buffer.push_packet(
+            &header(seq),
+            &payload,
+            u64::from(buffer.buffered_frames() as u32) * 250,
+        )
     }
 
     #[test]
@@ -782,19 +807,32 @@ mod tests {
         silence.format_gen = 4;
         silence.flags = flags::SILENCE;
         silence.payload_len = 0;
-        assert_eq!(buffer.push_packet(&silence, &[], 2_000), PushResult::WrongFormatGeneration);
+        assert_eq!(
+            buffer.push_packet(&silence, &[], 2_000),
+            PushResult::WrongFormatGeneration
+        );
         silence.format_gen = 3;
-        assert_eq!(buffer.push_packet(&header(0), &[], 0), PushResult::InvalidPayload);
+        assert_eq!(
+            buffer.push_packet(&header(0), &[], 0),
+            PushResult::InvalidPayload
+        );
         assert_eq!(push(&mut buffer, 0, 0.5), PushResult::Accepted);
-        assert_eq!(buffer.push_packet(&silence, &[], 2_000), PushResult::Accepted);
+        assert_eq!(
+            buffer.push_packet(&silence, &[], 2_000),
+            PushResult::Accepted
+        );
         let mut out = [0.0; 12];
         assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
         assert_eq!(&out[..10], &[0.5; 10]);
-        assert!(out[10..].iter().all(|sample| (*sample - 0.426_776_7).abs() < 1e-6));
+        assert!(out[10..]
+            .iter()
+            .all(|sample| (*sample - 0.426_776_7).abs() < 1e-6));
         assert_eq!(push(&mut buffer, 1, 1.0), PushResult::TooOld);
         assert_eq!(buffer.pop_frames(&mut out), PopResult::Underrun);
         assert!(out[..2].iter().all(|sample| (*sample - 0.25).abs() < 1e-6));
-        assert!(out[2..4].iter().all(|sample| (*sample - 0.073_223_3).abs() < 1e-6));
+        assert!(out[2..4]
+            .iter()
+            .all(|sample| (*sample - 0.073_223_3).abs() < 1e-6));
         assert_eq!(&out[4..], &[0.0; 8]);
         assert_eq!(buffer.concealed_packets(), 1);
         assert_eq!(buffer.jitter_report().packets_lost, 1);
@@ -806,12 +844,21 @@ mod tests {
         let payload = [0; FORMAT.payload_bytes()];
         let mut duplicate = header(1);
         duplicate.flags = flags::DUPLICATE;
-        assert_eq!(buffer.push_packet(&duplicate, &payload, 500), PushResult::Accepted);
+        assert_eq!(
+            buffer.push_packet(&duplicate, &payload, 500),
+            PushResult::Accepted
+        );
         assert_eq!(buffer.redundancy_recovered(), 1);
-        assert_eq!(buffer.push_packet(&duplicate, &payload, 600), PushResult::Duplicate);
+        assert_eq!(
+            buffer.push_packet(&duplicate, &payload, 600),
+            PushResult::Duplicate
+        );
         assert_eq!(push(&mut buffer, 2, 0.5), PushResult::Accepted);
         duplicate.seq = 2;
-        assert_eq!(buffer.push_packet(&duplicate, &payload, 650), PushResult::Duplicate);
+        assert_eq!(
+            buffer.push_packet(&duplicate, &payload, 650),
+            PushResult::Duplicate
+        );
         assert_eq!(buffer.redundancy_recovered(), 1);
         buffer.reset(FORMAT, 4, 1.0);
         assert_eq!(buffer.redundancy_recovered(), 0);
@@ -828,15 +875,25 @@ mod tests {
         let mut buffer = JitterBuffer::new(WAVE_FORMAT, 3, 2.5);
         let wave: [f32; FRAMES * 2] = std::array::from_fn(|index| {
             let sample = (std::f32::consts::TAU * (index / 2) as f32 / 96.0).sin();
-            if index % 2 == 0 { sample } else { -sample }
+            if index % 2 == 0 {
+                sample
+            } else {
+                -sample
+            }
         });
         let mut payload = [0; WAVE_FORMAT.payload_bytes()];
         crate::pcm::f32_to_f32_le_bytes(&wave, &mut payload);
         let mut media = header(0);
         media.payload_len = payload.len() as u16;
-        assert_eq!(buffer.push_packet(&media, &payload, 0), PushResult::Accepted);
+        assert_eq!(
+            buffer.push_packet(&media, &payload, 0),
+            PushResult::Accepted
+        );
         media.seq = 3;
-        assert_eq!(buffer.push_packet(&media, &payload, 7_500), PushResult::Accepted);
+        assert_eq!(
+            buffer.push_packet(&media, &payload, 7_500),
+            PushResult::Accepted
+        );
 
         let mut out = [0.0; FRAMES * 2];
         assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
@@ -844,9 +901,14 @@ mod tests {
         assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
         assert_eq!(out[..2], wave[wave.len() - 2..]);
         assert!(out.iter().all(|sample| sample.is_finite()));
-        assert!(out.windows(4).step_by(2).all(|frames| (frames[2] - frames[0]).abs() < 0.09));
+        assert!(out
+            .windows(4)
+            .step_by(2)
+            .all(|frames| (frames[2] - frames[0]).abs() < 0.09));
         assert!(out[..80].iter().any(|&sample| sample.abs() > 0.5));
-        assert!(out[out.len() - 20..].iter().all(|sample| sample.abs() < 0.02));
+        assert!(out[out.len() - 20..]
+            .iter()
+            .all(|sample| sample.abs() < 0.02));
         assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
         assert_eq!(out, [0.0; FRAMES * 2]);
         assert_eq!(buffer.concealed_packets(), 2);
@@ -887,7 +949,10 @@ mod tests {
             let tx = seq * 50_000;
             let delay = if seq < 20 { 39_000 } else { 4_000 };
             let arrival = u64::from(tx + (seq % 2) * delay);
-            let packet = MediaHeader { tx_timestamp_us: tx, ..header(seq) };
+            let packet = MediaHeader {
+                tx_timestamp_us: tx,
+                ..header(seq)
+            };
             jitter.record(&packet, arrival, MediaTransport::Udp);
             let dt = (arrival - previous_arrival) as f64 / 1_000_000.0;
             previous_arrival = arrival;
@@ -913,7 +978,10 @@ mod tests {
             let stall_us = if batch == 600 { 80_000 } else { 0 };
             let arrival = u64::from(batch * 20_000 + 15_000 + stall_us);
             for seq in batch * 4..batch * 4 + 4 {
-                let packet = MediaHeader { tx_timestamp_us: seq * 5_000, ..header(seq) };
+                let packet = MediaHeader {
+                    tx_timestamp_us: seq * 5_000,
+                    ..header(seq)
+                };
                 jitter.record(&packet, arrival, MediaTransport::TcpFramed);
             }
             let dt = f64::from(20_000 + stall_us) / 1_000_000.0;

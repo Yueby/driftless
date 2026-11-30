@@ -48,14 +48,6 @@ pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeInitContext(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeGetInstanceId(
-    _env: JNIEnv<'_>,
-    _class: JClass<'_>,
-) -> jlong {
-    api::engine_instance_id() as jlong
-}
-
-#[no_mangle]
 pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeInitStorage(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
@@ -97,15 +89,6 @@ pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeSetAudioRoute(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeSetAdaptiveJitter(
-    _env: JNIEnv<'_>,
-    _class: JClass<'_>,
-    enabled: jboolean,
-) {
-    Engine::global().set_adaptive_jitter(enabled != 0);
-}
-
-#[no_mangle]
 pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeSetPlaybackMuted(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
@@ -129,7 +112,9 @@ pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeStopWithNotice(
     notice: JString<'_>,
 ) {
     let result = read_java_string(&mut env, &notice).and_then(|notice| {
-        Engine::global().stop_with_notice(notice).map_err(|error| error.to_string())
+        Engine::global()
+            .stop_with_notice(notice)
+            .map_err(|error| error.to_string())
     });
     if let Err(error) = result {
         throw_error(&mut env, error);
@@ -170,20 +155,14 @@ pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeStartAudioRecei
     let result = u16::try_from(port)
         .map_err(|_| format!("invalid receiver port {port}"))
         .and_then(|port| {
-            api::start_audio_receiver(port, target_buffer_ms, try_exclusive != 0, adaptive_jitter != 0)
+            api::start_audio_receiver(
+                port,
+                target_buffer_ms,
+                try_exclusive != 0,
+                adaptive_jitter != 0,
+            )
         });
     into_java_string(&mut env, result)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeSetTargetBufferMs(
-    mut env: JNIEnv<'_>,
-    _class: JClass<'_>,
-    target_buffer_ms: jdouble,
-) {
-    if let Err(error) = api::set_target_buffer_ms(target_buffer_ms) {
-        throw_error(&mut env, error);
-    }
 }
 
 #[no_mangle]
@@ -193,9 +172,10 @@ pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeRespondPairing(
     seq: jlong,
     accept: jboolean,
 ) -> jboolean {
-    jboolean::from(u64::try_from(seq).is_ok_and(|seq| {
-        Engine::global().respond_pairing_request(seq, accept != 0)
-    }))
+    jboolean::from(
+        u64::try_from(seq)
+            .is_ok_and(|seq| Engine::global().respond_pairing_request(seq, accept != 0)),
+    )
 }
 
 #[no_mangle]

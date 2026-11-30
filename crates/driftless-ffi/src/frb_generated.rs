@@ -1254,11 +1254,13 @@ impl SseDecode for crate::api::FfiUsbDevice {
         let mut var_serial = <String>::sse_decode(deserializer);
         let mut var_model = <String>::sse_decode(deserializer);
         let mut var_state = <String>::sse_decode(deserializer);
+        let mut var_knownName = <Option<String>>::sse_decode(deserializer);
         let mut var_lanIps = <Vec<String>>::sse_decode(deserializer);
         return crate::api::FfiUsbDevice {
             serial: var_serial,
             model: var_model,
             state: var_state,
+            known_name: var_knownName,
             lan_ips: var_lanIps,
         };
     }
@@ -1735,6 +1737,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::FfiUsbDevice {
             self.serial.into_into_dart().into_dart(),
             self.model.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
+            self.known_name.into_into_dart().into_dart(),
             self.lan_ips.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -1942,6 +1945,7 @@ impl SseEncode for crate::api::FfiUsbDevice {
         <String>::sse_encode(self.serial, serializer);
         <String>::sse_encode(self.model, serializer);
         <String>::sse_encode(self.state, serializer);
+        <Option<String>>::sse_encode(self.known_name, serializer);
         <Vec<String>>::sse_encode(self.lan_ips, serializer);
     }
 }

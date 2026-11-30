@@ -1,6 +1,9 @@
 use crate::discovery::MdnsAdvertiser;
 use crate::pairing::{read_pair_request, record_incoming_pair, PairingGate, PendingPairNotice};
-use crate::transport::{bind_tcp, canonical_ip, now_us, set_format, stopped, Control, TcpEvent, Worker, HANDSHAKE_TIMEOUT};
+use crate::transport::{
+    bind_tcp, canonical_ip, now_us, set_format, stopped, Control, TcpEvent, Worker,
+    HANDSHAKE_TIMEOUT,
+};
 use crate::trust::TrustStore;
 use crate::udp_probe::bind_udp;
 use crate::{EngineState, JitterSettings, MultiDevicePolicy, Status};
@@ -13,7 +16,9 @@ use driftless_core::protocol::{
     MAX_SAFE_UDP_PAYLOAD, MAX_TCP_MEDIA_FRAME_LEN, MEDIA_HEADER_LEN, PROTOCOL_VERSION,
 };
 use driftless_core::stats::RecentJitter;
-use driftless_core::sync::{AdaptiveJitterController, ClockDriftController, JitterBuffer, PopResult, PushResult};
+use driftless_core::sync::{
+    AdaptiveJitterController, ClockDriftController, JitterBuffer, PopResult, PushResult,
+};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -71,7 +76,8 @@ impl Receiver {
 
     fn can_handover(&self, peer: &AuthenticatedPeer) -> bool {
         self.trust.lock().unwrap().is_trusted(&peer.pubkey_b64)
-            && (MultiDevicePolicy::from_u8(self.policy.load(Ordering::Acquire)) == MultiDevicePolicy::PreemptTrusted
+            && (MultiDevicePolicy::from_u8(self.policy.load(Ordering::Acquire))
+                == MultiDevicePolicy::PreemptTrusted
                 || {
                     let status = self.status.read().unwrap();
                     status.snapshot.state != EngineState::ReceivingStreaming
@@ -82,8 +88,12 @@ impl Receiver {
     fn busy_reason(&self) -> Option<String> {
         let status = self.status.read().unwrap();
         (status.snapshot.state == EngineState::ReceivingStreaming).then(|| {
-            let name = status.snapshot.peer_name.as_deref()
-                .or(status.snapshot.peer_addr.as_deref()).unwrap_or("未知设备");
+            let name = status
+                .snapshot
+                .peer_name
+                .as_deref()
+                .or(status.snapshot.peer_addr.as_deref())
+                .unwrap_or("未知设备");
             format!("接收端正忙，正在接收 {name} 的音频")
         })
     }
@@ -176,11 +186,17 @@ impl Dsp {
         let chunk = output.burst.clamp(96, 256);
         // Bound scratch and ASRC allocation for the rate supplied by the peer.
         if u64::from(src_rate) > 64 * u64::from(output.rate) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "source rate exceeds ASRC range"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "source rate exceeds ASRC range",
+            ));
         }
-        let resampler = AudioResampler::new(src_rate, output.rate, chunk).map_err(io::Error::other)?;
+        let resampler =
+            AudioResampler::new(src_rate, output.rate, chunk).map_err(io::Error::other)?;
         let input_capacity = ((u64::from(src_rate) * chunk as u64 * 2)
-            .div_ceil(u64::from(output.rate)) as usize + 128) * CHANNELS;
+            .div_ceil(u64::from(output.rate)) as usize
+            + 128)
+            * CHANNELS;
         Ok(Self {
             revision,
             resampler,
@@ -195,7 +211,10 @@ pub(super) fn validate_target(ms: f64) -> io::Result<()> {
     if ms.is_finite() && ms > 0.0 {
         Ok(())
     } else {
-        Err(io::Error::new(io::ErrorKind::InvalidInput, "target buffer must be positive and finite"))
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "target buffer must be positive and finite",
+        ))
     }
 }
 
@@ -241,7 +260,9 @@ pub(super) fn start(
             status.socket_error(&error);
         }
     })?;
-    waiting.recv().map_err(|_| io::Error::other("receiver worker exited during startup"))??;
+    waiting
+        .recv()
+        .map_err(|_| io::Error::other("receiver worker exited during startup"))??;
     Ok((worker, address))
 }
 
@@ -262,8 +283,11 @@ fn run(
         let live = Arc::clone(receiver);
         MdnsAdvertiser::start(
             move || live.trust.lock().unwrap().device_name().to_owned(),
-            receiver.bind_addr.port(), &fingerprint, &pubkey,
-        ).ok()
+            receiver.bind_addr.port(),
+            &fingerprint,
+            &pubkey,
+        )
+        .ok()
     } else {
         None
     };
@@ -286,12 +310,21 @@ fn run(
             };
             *receiver.output.write().unwrap() = Some(sink.info.clone());
             let _ = output_ready.send(Ok(()));
-            if let Err(error) = run_dsp(&receiver, &mut sink, headless_rate, try_exclusive, [packet_rx, tcp_packet_rx], stop) {
+            if let Err(error) = run_dsp(
+                &receiver,
+                &mut sink,
+                headless_rate,
+                try_exclusive,
+                [packet_rx, tcp_packet_rx],
+                stop,
+            ) {
                 let _ = output_error.send(error);
             }
         })?
     };
-    output_waiting.recv().map_err(|_| io::Error::other("audio output worker exited during startup"))??;
+    output_waiting
+        .recv()
+        .map_err(|_| io::Error::other("audio output worker exited during startup"))??;
     let media = {
         let receiver = Arc::clone(receiver);
         Worker::spawn("audio-udp-rx", move |stop| {
@@ -309,21 +342,33 @@ fn run(
     let _ = ready.send(Ok(()));
     let (handover_tx, handover_rx) = mpsc::sync_channel(2);
     let mut sessions = ControlSessions {
-        listener, udp_port, stop, dsp: &dsp,
-        media: MediaSessions { revision: 0, producer: session_tx },
+        listener,
+        udp_port,
+        stop,
+        dsp: &dsp,
+        media: MediaSessions {
+            revision: 0,
+            producer: session_tx,
+        },
         tcp_packets: tcp_packet_tx,
         secondary_checks: [None, None],
-        handover_tx, handover_rx,
+        handover_tx,
+        handover_rx,
     };
     let mut handover = None;
     while !stopped(stop) {
         if dsp.is_finished() {
-            return Err(output_errors.try_recv().unwrap_or_else(|_| io::Error::other("audio DSP worker exited")));
+            return Err(output_errors
+                .try_recv()
+                .unwrap_or_else(|_| io::Error::other("audio DSP worker exited")));
         }
         if media.is_finished() {
             return Err(io::Error::other("audio UDP receive worker exited"));
         }
-        let start = if let Some(next) = handover.take().or_else(|| take_handover(&sessions, receiver)) {
+        let start = if let Some(next) = handover
+            .take()
+            .or_else(|| take_handover(&sessions, receiver))
+        {
             SessionStart::Handover(next)
         } else {
             match listener.accept() {
@@ -336,7 +381,9 @@ fn run(
                 Err(error) => return Err(error),
             }
         };
-        handover = control_session(start, receiver, &mut sessions).ok().flatten();
+        handover = control_session(start, receiver, &mut sessions)
+            .ok()
+            .flatten();
         if handover.is_none() {
             receiver.active_revision.store(0, Ordering::Release);
             let mut session = receiver.session.lock().unwrap();
@@ -370,7 +417,12 @@ fn control_session(
             socket.set_nonblocking(false)?;
             (receiver_control(socket, receiver.origin)?, peer, None, None)
         }
-        SessionStart::Handover(next) => (next.control, next.peer, Some(next.authenticated), Some(next.format_offer)),
+        SessionStart::Handover(next) => (
+            next.control,
+            next.peer,
+            Some(next.authenticated),
+            Some(next.format_offer),
+        ),
     };
     let mut said_hello = first_offer.is_some();
     let mut negotiated = false;
@@ -381,7 +433,10 @@ fn control_session(
     let stop = sessions.stop;
     let udp_port = sessions.udp_port;
     while !stopped(stop) && !sessions.dsp.is_finished() {
-        if authenticated.as_ref().is_some_and(|peer| stopped(&peer.revoked)) {
+        if authenticated
+            .as_ref()
+            .is_some_and(|peer| stopped(&peer.revoked))
+        {
             break;
         }
         if Instant::now() >= deadline {
@@ -408,7 +463,9 @@ fn control_session(
                     let packet = &mut media_buf[..len];
                     if let Some(media) = &tcp_media {
                         if let Ok(header) = MediaHeader::decode(packet) {
-                            if let Some(received) = decode_media_packet(media, header, arrival_us, packet) {
+                            if let Some(received) =
+                                decode_media_packet(media, header, arrival_us, packet)
+                            {
                                 let _ = sessions.tcp_packets.push(received);
                             }
                         }
@@ -423,18 +480,28 @@ fn control_session(
                 deadline = Instant::now() + HANDSHAKE_TIMEOUT;
             }
             match message {
-                ControlMessage::Hello { version: PROTOCOL_VERSION } if !said_hello => {
+                ControlMessage::Hello {
+                    version: PROTOCOL_VERSION,
+                } if !said_hello => {
                     said_hello = true;
                 }
                 message @ ControlMessage::NoiseHandshake { step: 1, .. }
                     if said_hello && !negotiated && authenticated.is_none() =>
                 {
                     let mut handover = None;
-                    let result = authenticate(&mut control, message, receiver, peer, stop, deadline, Some(&mut || {
-                        poll_secondary(sessions, receiver);
-                        handover = take_handover(sessions, receiver);
-                        handover.is_some()
-                    }));
+                    let result = authenticate(
+                        &mut control,
+                        message,
+                        receiver,
+                        peer,
+                        stop,
+                        deadline,
+                        Some(&mut || {
+                            poll_secondary(sessions, receiver);
+                            handover = take_handover(sessions, receiver);
+                            handover.is_some()
+                        }),
+                    );
                     if handover.is_some() {
                         return Ok(handover);
                     }
@@ -445,7 +512,12 @@ fn control_session(
                     deadline = Instant::now() + HANDSHAKE_TIMEOUT;
                 }
                 ControlMessage::Stop => return Ok(None),
-                ControlMessage::FormatNegotiate { format, mtu, format_gen, media_transport } if said_hello => {
+                ControlMessage::FormatNegotiate {
+                    format,
+                    mtu,
+                    format_gen,
+                    media_transport,
+                } if said_hello => {
                     let media_sessions = &mut sessions.media;
                     media_sessions.revision += 1;
                     let revision = media_sessions.revision;
@@ -455,8 +527,12 @@ fn control_session(
                     let output = output_guard.as_ref().unwrap();
                     if authenticated.is_none() && !receiver.allow_unencrypted {
                         control.send(ControlMessage::FormatAck {
-                            accepted: false, format_gen, udp_port: media_port, media_transport,
-                            device_sample_rate: output.rate, device_burst_frames: output.burst as u32,
+                            accepted: false,
+                            format_gen,
+                            udp_port: media_port,
+                            media_transport,
+                            device_sample_rate: output.rate,
+                            device_burst_frames: output.burst as u32,
                             reason: Some("encryption required".into()),
                         })?;
                         return Ok(None);
@@ -465,12 +541,19 @@ fn control_session(
                         .and_then(|()| Dsp::new(revision, format.sample_rate, output));
                     let reason = match prepared {
                         Ok(prepared) => {
-                            let adaptive_enabled = receiver.jitter_settings.adaptive.load(Ordering::Relaxed);
-                            let base_target_ms = media_base_target(receiver.target(), media_transport, adaptive_enabled);
-                            let mut adaptive = AdaptiveJitterController::new(
-                                base_target_ms, adaptive_enabled,
+                            let adaptive_enabled =
+                                receiver.jitter_settings.adaptive.load(Ordering::Relaxed);
+                            let base_target_ms = media_base_target(
+                                receiver.target(),
+                                media_transport,
+                                adaptive_enabled,
                             );
-                            adaptive.set_screen_off(!tcp_mode && receiver.jitter_settings.screen_off.load(Ordering::Relaxed));
+                            let mut adaptive =
+                                AdaptiveJitterController::new(base_target_ms, adaptive_enabled);
+                            adaptive.set_screen_off(
+                                !tcp_mode
+                                    && receiver.jitter_settings.screen_off.load(Ordering::Relaxed),
+                            );
                             let target = adaptive.effective_target_ms();
                             let media = TcpMediaState {
                                 revision,
@@ -481,22 +564,34 @@ fn control_session(
                             control.set_media_read_timeout(tcp_mode)?;
                             let udp_media = if tcp_mode {
                                 tcp_media = Some(media);
-                                TcpMediaState { revision: 0, format_gen, payload_bytes: 0, cipher: None }
+                                TcpMediaState {
+                                    revision: 0,
+                                    format_gen,
+                                    payload_bytes: 0,
+                                    cipher: None,
+                                }
                             } else {
                                 tcp_media = None;
                                 media
                             };
-                            media_sessions.producer.push(ReceiveSession {
-                                peer_ip: canonical_ip(peer.ip()),
-                                media_peer: None,
-                                media: udp_media,
-                            }).map_err(|_| io::Error::other("UDP session queue is full"))?;
+                            media_sessions
+                                .producer
+                                .push(ReceiveSession {
+                                    peer_ip: canonical_ip(peer.ip()),
+                                    media_peer: None,
+                                    media: udp_media,
+                                })
+                                .map_err(|_| io::Error::other("UDP session queue is full"))?;
                             let next = Session {
                                 revision,
                                 format,
                                 media_transport,
                                 jitter: JitterBuffer::new(format, format_gen, target),
-                                drift: ClockDriftController::new(format.sample_rate, output.rate, target),
+                                drift: ClockDriftController::new(
+                                    format.sample_rate,
+                                    output.rate,
+                                    target,
+                                ),
                                 adaptive,
                                 base_target_ms,
                                 applied_target_ms: target,
@@ -510,7 +605,8 @@ fn control_session(
                             receiver.active_revision.store(revision, Ordering::Release);
                             let mut status = receiver.status.write().unwrap();
                             status.reset(EngineState::ReceivingStreaming, "Receiver");
-                            status.snapshot.playback_muted = receiver.playback_muted.load(Ordering::Relaxed);
+                            status.snapshot.playback_muted =
+                                receiver.playback_muted.load(Ordering::Relaxed);
                             status.snapshot.bind_addr = Some(receiver.bind_addr.to_string());
                             status.snapshot.peer_addr = Some(peer.to_string());
                             status.snapshot.transport_mode = media_transport.as_str().into();
@@ -534,7 +630,9 @@ fn control_session(
                     };
                     let ack = ControlMessage::FormatAck {
                         accepted: reason.is_none(),
-                        format_gen, udp_port: media_port, media_transport,
+                        format_gen,
+                        udp_port: media_port,
+                        media_transport,
                         device_sample_rate: output.rate,
                         device_burst_frames: output.burst as u32,
                         reason,
@@ -542,7 +640,8 @@ fn control_session(
                     drop(output_guard);
                     control.send(ack)?;
                 }
-                ControlMessage::Hello { .. } | ControlMessage::FormatNegotiate { .. }
+                ControlMessage::Hello { .. }
+                | ControlMessage::FormatNegotiate { .. }
                 | ControlMessage::NoiseHandshake { .. } => break,
                 other => control.handle_clock(&other)?,
             }
@@ -558,9 +657,13 @@ fn control_session(
                 let status = receiver.status.read().unwrap();
                 let s = &status.snapshot;
                 ControlMessage::Telemetry {
-                    packets_received: s.packets_received, packets_lost: s.packets_lost,
-                    underruns: s.underruns, overruns: s.overruns, buffer_level_ms: s.buffer_level_ms,
-                    drift_ppm: s.drift_ppm, jitter_p99_ms: s.jitter_p99_ms,
+                    packets_received: s.packets_received,
+                    packets_lost: s.packets_lost,
+                    underruns: s.underruns,
+                    overruns: s.overruns,
+                    buffer_level_ms: s.buffer_level_ms,
+                    drift_ppm: s.drift_ppm,
+                    jitter_p99_ms: s.jitter_p99_ms,
                     output_latency_ms: s.output_latency_ms,
                     estimated_e2e_latency_ms: s.estimated_e2e_latency_ms,
                     redundancy_recovered: s.redundancy_recovered,
@@ -578,22 +681,31 @@ fn control_session(
 fn receiver_control(socket: TcpStream, origin: Instant) -> io::Result<Control> {
     let control = Control::new(socket, origin)?;
     // Keep the best-effort Stop bounded even if the sender stopped reading.
-    control.writer().lock().unwrap().set_write_timeout(Some(Duration::from_millis(100)))?;
+    control
+        .writer()
+        .lock()
+        .unwrap()
+        .set_write_timeout(Some(Duration::from_millis(100)))?;
     Ok(control)
 }
 
-fn poll_secondary(
-    sessions: &mut ControlSessions<'_>,
-    receiver: &Arc<Receiver>,
-) {
-    let Some(slot) = sessions.secondary_checks.iter_mut()
-        .find(|slot| slot.as_ref().is_none_or(Worker::is_finished)) else { return };
-    let Ok((socket, peer)) = sessions.listener.accept() else { return };
+fn poll_secondary(sessions: &mut ControlSessions<'_>, receiver: &Arc<Receiver>) {
+    let Some(slot) = sessions
+        .secondary_checks
+        .iter_mut()
+        .find(|slot| slot.as_ref().is_none_or(Worker::is_finished))
+    else {
+        return;
+    };
+    let Ok((socket, peer)) = sessions.listener.accept() else {
+        return;
+    };
     let receiver = Arc::clone(receiver);
     let handover = sessions.handover_tx.clone();
     *slot = Worker::spawn("receiver-secondary-check", move |stop| {
         let _ = check_secondary(socket, peer, &receiver, stop, &handover);
-    }).ok();
+    })
+    .ok();
 }
 
 fn check_secondary(
@@ -606,19 +718,35 @@ fn check_secondary(
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     socket.set_nonblocking(false)?;
     let mut control = receiver_control(socket, receiver.origin)?;
-    if !matches!(control.read_handshake_until(stop, deadline)?, ControlMessage::Hello { version: PROTOCOL_VERSION }) {
+    if !matches!(
+        control.read_handshake_until(stop, deadline)?,
+        ControlMessage::Hello {
+            version: PROTOCOL_VERSION
+        }
+    ) {
         return Ok(());
     }
     let first = control.read_handshake_until(stop, deadline)?;
-    let (authenticated, offer) = if matches!(first, ControlMessage::NoiseHandshake { step: 1, .. }) {
-        let Some(authenticated) = authenticate(&mut control, first, receiver, peer, stop, deadline, None)? else {
+    let (authenticated, offer) = if matches!(first, ControlMessage::NoiseHandshake { step: 1, .. })
+    {
+        let Some(authenticated) =
+            authenticate(&mut control, first, receiver, peer, stop, deadline, None)?
+        else {
             return Ok(());
         };
         (Some(authenticated), control.read_handshake(stop)?)
     } else {
         (None, first)
     };
-    let ControlMessage::FormatNegotiate { format, mtu, format_gen, .. } = offer else { return Ok(()) };
+    let ControlMessage::FormatNegotiate {
+        format,
+        mtu,
+        format_gen,
+        ..
+    } = offer
+    else {
+        return Ok(());
+    };
     if authenticated.is_none() && !receiver.allow_unencrypted {
         return reject_secondary(&mut control, format_gen, "encryption required".into());
     }
@@ -633,7 +761,12 @@ fn check_secondary(
         return reject_secondary(&mut control, format_gen, error.to_string());
     }
     let next = Box::new(PreemptHandover {
-        control, peer, authenticated, format_offer: offer, format_gen, queued_at: Instant::now(),
+        control,
+        peer,
+        authenticated,
+        format_offer: offer,
+        format_gen,
+        queued_at: Instant::now(),
     });
     match handover.try_send(next) {
         Ok(()) => Ok(()),
@@ -643,7 +776,10 @@ fn check_secondary(
     }
 }
 
-fn take_handover(sessions: &ControlSessions<'_>, receiver: &Receiver) -> Option<Box<PreemptHandover>> {
+fn take_handover(
+    sessions: &ControlSessions<'_>,
+    receiver: &Receiver,
+) -> Option<Box<PreemptHandover>> {
     while let Ok(mut next) = sessions.handover_rx.try_recv() {
         if stopped(&next.authenticated.revoked) {
             continue;
@@ -662,25 +798,39 @@ fn take_handover(sessions: &ControlSessions<'_>, receiver: &Receiver) -> Option<
 }
 
 fn retry_secondary(control: &mut Control) -> io::Result<()> {
-    control.send(ControlMessage::Retry { reason: "接收端连接状态已改变，请重试".into() })
+    control.send(ControlMessage::Retry {
+        reason: "接收端连接状态已改变，请重试".into(),
+    })
 }
 
 fn reject_secondary(control: &mut Control, format_gen: u16, reason: String) -> io::Result<()> {
     control.send(ControlMessage::FormatAck {
-        accepted: false, format_gen, udp_port: 0, device_sample_rate: 0, device_burst_frames: 0,
+        accepted: false,
+        format_gen,
+        udp_port: 0,
+        device_sample_rate: 0,
+        device_burst_frames: 0,
         reason: Some(reason),
         media_transport: MediaTransport::Udp,
     })
 }
 
 fn validate_format(format: AudioFormat, mtu: u16, output_rate: u32) -> io::Result<()> {
-    if format.channels != CHANNELS as u16 || format.sample_rate == 0 || format.frames_per_packet == 0
+    if format.channels != CHANNELS as u16
+        || format.sample_rate == 0
+        || format.frames_per_packet == 0
         || format.payload_bytes() > MAX_SAFE_UDP_PAYLOAD.min(usize::from(mtu))
     {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid stereo audio format or MTU"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid stereo audio format or MTU",
+        ));
     }
     if u64::from(format.sample_rate) > 64 * u64::from(output_rate) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "source rate exceeds ASRC range"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "source rate exceeds ASRC range",
+        ));
     }
     Ok(())
 }
@@ -694,8 +844,10 @@ fn authenticate(
     deadline: Instant,
     on_wait: Option<&mut dyn FnMut() -> bool>,
 ) -> io::Result<Option<AuthenticatedPeer>> {
-    let (pair, outcome, device_name) = read_pair_request(control, first, &receiver.trust, stop, deadline)?;
-    let media_key: [u8; MEDIA_KEY_LEN] = STANDARD.decode(&pair.media_key_b64)
+    let (pair, outcome, device_name) =
+        read_pair_request(control, first, &receiver.trust, stop, deadline)?;
+    let media_key: [u8; MEDIA_KEY_LEN] = STANDARD
+        .decode(&pair.media_key_b64)
         .map_err(io::Error::other)?
         .try_into()
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid media key length"))?;
@@ -713,28 +865,47 @@ fn authenticate(
     let reason = if trusted {
         None
     } else if let Some(on_wait) = on_wait {
-        receiver.pairing.confirm(&receiver.status, &mut notice, canonical_ip(peer.ip()), stop, || {
-            if on_wait() {
-                Some("已有已信任设备连接，配对请求已取消")
-            } else if !matches!(control.read(), Ok(None)) {
-                Some("对方已取消配对")
-            } else {
-                None
-            }
-        }).map_err(str::to_owned).and_then(|()| {
-            let mut trust = receiver.trust.lock().unwrap();
-            if stopped(stop) {
-                return Err("接收端已停止配对".into());
-            }
-            trust.save_peer(&notice.pubkey_b64, &notice.fingerprint, &notice.name)
-                .map_err(|error| format!("接收端保存信任设备失败：{error}"))?;
-            trust.watch_revocation(&notice.pubkey_b64, &revoked);
-            Ok(())
-        }).err()
+        receiver
+            .pairing
+            .confirm(
+                &receiver.status,
+                &mut notice,
+                canonical_ip(peer.ip()),
+                stop,
+                || {
+                    if on_wait() {
+                        Some("已有已信任设备连接，配对请求已取消")
+                    } else if !matches!(control.read(), Ok(None)) {
+                        Some("对方已取消配对")
+                    } else {
+                        None
+                    }
+                },
+            )
+            .map_err(str::to_owned)
+            .and_then(|()| {
+                let mut trust = receiver.trust.lock().unwrap();
+                if stopped(stop) {
+                    return Err("接收端已停止配对".into());
+                }
+                trust
+                    .save_peer(&notice.pubkey_b64, &notice.fingerprint, &notice.name)
+                    .map_err(|error| format!("接收端保存信任设备失败：{error}"))?;
+                trust.watch_revocation(&notice.pubkey_b64, &revoked);
+                Ok(())
+            })
+            .err()
     } else {
         let reason = if let Some(reason) = receiver.busy_reason() {
             reason
-        } else if receiver.status.read().unwrap().snapshot.pending_pair.is_some() {
+        } else if receiver
+            .status
+            .read()
+            .unwrap()
+            .snapshot
+            .pending_pair
+            .is_some()
+        {
             "对方正在处理另一个配对请求".into()
         } else if receiver.pairing.is_cooling_down(canonical_ip(peer.ip())) {
             "对方稍后再试".into()
@@ -782,22 +953,43 @@ fn receive_media(
         }
         let (len, peer) = match received {
             Ok(result) => result,
-            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                | io::ErrorKind::Interrupted | io::ErrorKind::ConnectionReset) => continue,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                        | io::ErrorKind::ConnectionReset
+                ) =>
+            {
+                continue
+            }
             #[cfg(target_os = "windows")]
             Err(error) if error.raw_os_error() == Some(10040) => continue, // WSAEMSGSIZE
             Err(_) => return,
         };
-        let Some(session) = session.as_mut().filter(|session| active != 0 && session.media.revision == active) else { continue };
-        let Ok(header) = MediaHeader::decode(&packet[..len]) else { continue };
+        let Some(session) = session
+            .as_mut()
+            .filter(|session| active != 0 && session.media.revision == active)
+        else {
+            continue;
+        };
+        let Ok(header) = MediaHeader::decode(&packet[..len]) else {
+            continue;
+        };
         let media_peer = (peer, header.stream_id);
         if canonical_ip(peer.ip()) != session.peer_ip
-            || session.media_peer.is_some_and(|previous| previous != media_peer)
+            || session
+                .media_peer
+                .is_some_and(|previous| previous != media_peer)
         {
             continue;
         }
-        let Some(received) = decode_media_packet(&session.media, header, arrival_us, &mut packet[..len])
-            else { continue };
+        let Some(received) =
+            decode_media_packet(&session.media, header, arrival_us, &mut packet[..len])
+        else {
+            continue;
+        };
         if packets.push(received).is_ok() {
             session.media_peer = Some(media_peer);
         }
@@ -813,7 +1005,8 @@ fn decode_media_packet(
     let silence = header.flags & flags::SILENCE != 0;
     let encrypted = header.flags & flags::ENCRYPTED != 0;
     let payload_len = usize::from(header.payload_len);
-    if header.flags & flags::PROBE != 0 || header.format_gen != media.format_gen
+    if header.flags & flags::PROBE != 0
+        || header.format_gen != media.format_gen
         || payload_len != if silence { 0 } else { media.payload_bytes }
         || encrypted != media.cipher.is_some()
     {
@@ -823,9 +1016,13 @@ fn decode_media_packet(
         cipher.decrypt_packet_in_place(&header, packet).ok()?;
     }
     let mut received = ReceivedPacket {
-        revision: media.revision, header, arrival_us, payload: [0; MAX_SAFE_UDP_PAYLOAD],
+        revision: media.revision,
+        header,
+        arrival_us,
+        payload: [0; MAX_SAFE_UDP_PAYLOAD],
     };
-    received.payload[..payload_len].copy_from_slice(&packet[MEDIA_HEADER_LEN..MEDIA_HEADER_LEN + payload_len]);
+    received.payload[..payload_len]
+        .copy_from_slice(&packet[MEDIA_HEADER_LEN..MEDIA_HEADER_LEN + payload_len]);
     Some(received)
 }
 
@@ -857,8 +1054,16 @@ fn run_dsp(
             let mut output = receiver.output.write().unwrap();
             *output = Some(sink.info.clone());
             if let Some(session) = receiver.session.lock().unwrap().as_mut() {
-                session.drift.reset_rates(session.format.sample_rate, sink.info.rate, session.applied_target_ms);
-                session.prepared = Some(Dsp::new(session.revision, session.format.sample_rate, &sink.info)?);
+                session.drift.reset_rates(
+                    session.format.sample_rate,
+                    sink.info.rate,
+                    session.applied_target_ms,
+                );
+                session.prepared = Some(Dsp::new(
+                    session.revision,
+                    session.format.sample_rate,
+                    &sink.info,
+                )?);
             }
             active = None;
         }
@@ -875,11 +1080,20 @@ fn run_dsp(
                             continue;
                         }
                         let payload = &packet.payload[..usize::from(packet.header.payload_len)];
-                        if session.jitter.push_packet(&packet.header, payload, packet.arrival_us) == PushResult::Accepted
+                        if session
+                            .jitter
+                            .push_packet(&packet.header, payload, packet.arrival_us)
+                            == PushResult::Accepted
                             && packet.header.flags & flags::DUPLICATE == 0
                         {
-                            session.drift.observe_packet(packet.header.sample_counter, packet.arrival_us);
-                            session.recent_jitter.record(&packet.header, packet.arrival_us, session.media_transport);
+                            session
+                                .drift
+                                .observe_packet(packet.header.sample_counter, packet.arrival_us);
+                            session.recent_jitter.record(
+                                &packet.header,
+                                packet.arrival_us,
+                                session.media_transport,
+                            );
                         }
                     }
                 }
@@ -900,15 +1114,22 @@ fn run_dsp(
                     session.adaptive.set_base_target_ms(target);
                 }
                 session.adaptive.set_enabled(adaptive_enabled);
-                session.adaptive.set_screen_off(session.media_transport == MediaTransport::Udp
-                    && receiver.jitter_settings.screen_off.load(Ordering::Relaxed));
-                let underruns = session.jitter.underruns() + sink.underruns().saturating_sub(underrun_baseline);
+                session.adaptive.set_screen_off(
+                    session.media_transport == MediaTransport::Udp
+                        && receiver.jitter_settings.screen_off.load(Ordering::Relaxed),
+                );
+                let underruns =
+                    session.jitter.underruns() + sink.underruns().saturating_sub(underrun_baseline);
                 if now >= next_publish {
-                    session.adaptive_jitter_ms = session.recent_jitter.sample_ms(now_us(receiver.origin));
+                    session.adaptive_jitter_ms =
+                        session.recent_jitter.sample_ms(now_us(receiver.origin));
                 }
-                let effective = session.adaptive.update(dt, session.adaptive_jitter_ms, underruns);
+                let effective = session
+                    .adaptive
+                    .update(dt, session.adaptive_jitter_ms, underruns);
                 if (effective - session.applied_target_ms).abs() >= 0.5
-                    || (effective != session.applied_target_ms && effective == session.adaptive.floor_ms())
+                    || (effective != session.applied_target_ms
+                        && effective == session.adaptive.floor_ms())
                 {
                     session.applied_target_ms = effective;
                     session.jitter.set_target_buffer_ms(effective);
@@ -925,7 +1146,10 @@ fn run_dsp(
                 (None, false)
             }
         };
-        if let Some(dsp) = active.as_mut().filter(|dsp| !changed && Some(dsp.revision) == revision) {
+        if let Some(dsp) = active
+            .as_mut()
+            .filter(|dsp| !changed && Some(dsp.revision) == revision)
+        {
             process_audio(receiver, sink, dsp, dt)?;
         } else if sink.queued_frames() == 0 {
             sink.set_playing(false);
@@ -946,12 +1170,19 @@ fn process_audio(receiver: &Receiver, sink: &mut Sink, dsp: &mut Dsp, dt: f64) -
     let ring_target = (sink.info.burst * 2).max(256);
     let ratio = {
         let mut session = receiver.session.lock().unwrap();
-        let Some(session) = session.as_mut().filter(|session| session.revision == dsp.revision)
-            else { return Ok(()) };
-        let buffered = session.jitter.buffered_ms() + frame_ms(sink.queued_frames(), sink.info.rate);
+        let Some(session) = session
+            .as_mut()
+            .filter(|session| session.revision == dsp.revision)
+        else {
+            return Ok(());
+        };
+        let buffered =
+            session.jitter.buffered_ms() + frame_ms(sink.queued_frames(), sink.info.rate);
         session.drift.update_buffer_level(buffered, dt)
     };
-    dsp.resampler.set_resample_ratio_relative(ratio).map_err(io::Error::other)?;
+    dsp.resampler
+        .set_resample_ratio_relative(ratio)
+        .map_err(io::Error::other)?;
     while sink.queued_frames() < ring_target {
         let out_count = dsp.resampler.output_frames_next() * CHANNELS;
         if sink.producer.slots() < out_count {
@@ -959,8 +1190,12 @@ fn process_audio(receiver: &Receiver, sink: &mut Sink, dsp: &mut Dsp, dt: f64) -
         }
         let in_count = {
             let mut session = receiver.session.lock().unwrap();
-            let Some(session) = session.as_mut().filter(|session| session.revision == dsp.revision)
-                else { break };
+            let Some(session) = session
+                .as_mut()
+                .filter(|session| session.revision == dsp.revision)
+            else {
+                break;
+            };
             let available = session.jitter.buffered_frames();
             let in_frames = dsp.resampler.input_frames_next();
             let queued = sink.queued_frames();
@@ -990,7 +1225,8 @@ fn process_audio(receiver: &Receiver, sink: &mut Sink, dsp: &mut Dsp, dt: f64) -
             }
             in_count
         };
-        let (consumed, produced) = dsp.resampler
+        let (consumed, produced) = dsp
+            .resampler
             .process_interleaved(&dsp.input[..in_count], &mut dsp.output[..out_count])
             .map_err(|_| io::Error::other("audio resampling failed"))?;
         debug_assert_eq!(consumed * CHANNELS, in_count);
@@ -1026,7 +1262,10 @@ fn frame_ms(frames: usize, rate: u32) -> f64 {
 fn publish_output(status: &mut Status, info: &OutputInfo) {
     status.snapshot.dst_sample_rate = info.rate;
     status.snapshot.aaudio_burst_frames = info.burst as u32;
-    status.snapshot.aaudio_sharing_mode.clone_from(&info.sharing);
+    status
+        .snapshot
+        .aaudio_sharing_mode
+        .clone_from(&info.sharing);
 }
 
 fn publish(receiver: &Receiver, sink: &Sink, dsp: Option<&Dsp>, underrun_baseline: u64) {
@@ -1050,15 +1289,20 @@ fn publish(receiver: &Receiver, sink: &Sink, dsp: Option<&Dsp>, underrun_baselin
         snapshot.jitter_max_ms = report.transit_jitter.max_ms;
         snapshot.max_gap_ms = report.max_gap_ms;
         snapshot.clock_skew_ppm = Some(session.drift.estimated_skew_ppm());
-        snapshot.underruns = session.jitter.underruns() + sink.underruns().saturating_sub(underrun_baseline);
+        snapshot.underruns =
+            session.jitter.underruns() + sink.underruns().saturating_sub(underrun_baseline);
         snapshot.overruns = session.jitter.overruns();
-        snapshot.buffer_level_ms = session.jitter.buffered_ms() + frame_ms(sink.queued_frames(), sink.info.rate);
+        snapshot.buffer_level_ms =
+            session.jitter.buffered_ms() + frame_ms(sink.queued_frames(), sink.info.rate);
         snapshot.drift_ppm = session.drift.drift_ppm();
         snapshot.rtt_ms = session.rtt_ms;
-        let delay = dsp.filter(|dsp| dsp.revision == session.revision)
+        let delay = dsp
+            .filter(|dsp| dsp.revision == session.revision)
             .map_or(0, |dsp| dsp.resampler.output_delay_frames());
-        snapshot.estimated_e2e_latency_ms = snapshot.rtt_ms / 2.0 + snapshot.buffer_level_ms
-            + frame_ms(delay, sink.info.rate) + snapshot.output_latency_ms;
+        snapshot.estimated_e2e_latency_ms = snapshot.rtt_ms / 2.0
+            + snapshot.buffer_level_ms
+            + frame_ms(delay, sink.info.rate)
+            + snapshot.output_latency_ms;
     }
 }
 
@@ -1069,7 +1313,10 @@ struct Sink {
 }
 
 enum SinkBackend {
-    Headless { playback: Worker, metrics: Arc<HeadlessMetrics> },
+    Headless {
+        playback: Worker,
+        metrics: Arc<HeadlessMetrics>,
+    },
     #[cfg(target_os = "android")]
     Android {
         playback: Option<driftless_platform_android::AndroidPlaybackStream>,
@@ -1101,7 +1348,8 @@ impl Sink {
             if required > capacity {
                 playback.stop().map_err(io::Error::other)?;
                 (playback, producer, metrics) =
-                    AndroidPlaybackStream::open(try_exclusive, required).map_err(io::Error::other)?;
+                    AndroidPlaybackStream::open(try_exclusive, required)
+                        .map_err(io::Error::other)?;
             }
             let info = playback.info();
             if info.sample_rate == 0 || info.frames_per_burst == 0 {
@@ -1114,19 +1362,28 @@ impl Sink {
                     sharing: Some(info.actual_sharing_mode.clone()),
                 },
                 producer,
-                backend: SinkBackend::Android { playback: Some(playback), metrics },
+                backend: SinkBackend::Android {
+                    playback: Some(playback),
+                    metrics,
+                },
             })
         }
         #[cfg(not(target_os = "android"))]
         {
             let _ = (try_exclusive, capacity);
-            Err(io::Error::new(io::ErrorKind::Unsupported, "audio receiver output requires Android (or headless test sink)"))
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "audio receiver output requires Android (or headless test sink)",
+            ))
         }
     }
 
     fn headless(rate: u32) -> io::Result<Self> {
         if !(8_000..=384_000).contains(&rate) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid headless output rate"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid headless output rate",
+            ));
         }
         let (producer, mut consumer) = RingBuffer::new(2048 * CHANNELS);
         let period = Duration::from_secs_f64(HEADLESS_BURST as f64 / f64::from(rate));
@@ -1146,9 +1403,15 @@ impl Sink {
             let mut samples = [0.0; HEADLESS_BURST * CHANNELS];
             while !stopped(stop) {
                 let playing = callback_metrics.playing.load(Ordering::Acquire);
-                let available = if playing { (consumer.slots() & !1).min(samples.len()) } else { 0 };
+                let available = if playing {
+                    (consumer.slots() & !1).min(samples.len())
+                } else {
+                    0
+                };
                 if available != 0 {
-                    let chunk = consumer.read_chunk(available).expect("producer can only add samples");
+                    let chunk = consumer
+                        .read_chunk(available)
+                        .expect("producer can only add samples");
                     let (first, second) = chunk.as_slices();
                     samples[..first.len()].copy_from_slice(first);
                     samples[first.len()..available].copy_from_slice(second);
@@ -1163,10 +1426,18 @@ impl Sink {
                     }
                 }
                 let (rms, peak) = compute_rms_peak_dbfs(&samples);
-                callback_metrics.rms_dbfs.store(rms.to_bits(), Ordering::Relaxed);
-                callback_metrics.peak_dbfs.store(peak.to_bits(), Ordering::Relaxed);
-                callback_metrics.frames_played.fetch_add(HEADLESS_BURST as u64, Ordering::Relaxed);
-                callback_metrics.callback_count.fetch_add(1, Ordering::Relaxed);
+                callback_metrics
+                    .rms_dbfs
+                    .store(rms.to_bits(), Ordering::Relaxed);
+                callback_metrics
+                    .peak_dbfs
+                    .store(peak.to_bits(), Ordering::Relaxed);
+                callback_metrics
+                    .frames_played
+                    .fetch_add(HEADLESS_BURST as u64, Ordering::Relaxed);
+                callback_metrics
+                    .callback_count
+                    .fetch_add(1, Ordering::Relaxed);
                 clock += period;
                 if let Some(delay) = clock.checked_duration_since(Instant::now()) {
                     thread::sleep(delay);
@@ -1174,7 +1445,11 @@ impl Sink {
             }
         })?;
         Ok(Self {
-            info: OutputInfo { rate, burst: HEADLESS_BURST, sharing: None },
+            info: OutputInfo {
+                rate,
+                burst: HEADLESS_BURST,
+                sharing: None,
+            },
             producer,
             backend: SinkBackend::Headless { playback, metrics },
         })
@@ -1188,7 +1463,9 @@ impl Sink {
         match &self.backend {
             SinkBackend::Headless { playback, .. } => playback.is_finished(),
             #[cfg(target_os = "android")]
-            SinkBackend::Android { playback, .. } => playback.as_ref().is_some_and(|p| p.is_disconnected()),
+            SinkBackend::Android { playback, .. } => {
+                playback.as_ref().is_some_and(|p| p.is_disconnected())
+            }
         }
     }
 
@@ -1201,7 +1478,9 @@ impl Sink {
 
     fn set_playing(&self, playing: bool) {
         match &self.backend {
-            SinkBackend::Headless { metrics, .. } => metrics.playing.store(playing, Ordering::Release),
+            SinkBackend::Headless { metrics, .. } => {
+                metrics.playing.store(playing, Ordering::Release)
+            }
             #[cfg(target_os = "android")]
             SinkBackend::Android { metrics, .. } => metrics.set_stream_playing(playing),
         }
@@ -1217,7 +1496,9 @@ impl Sink {
 
     fn output_latency_ms(&self) -> f64 {
         match &self.backend {
-            SinkBackend::Headless { metrics, .. } => metrics.output_latency_us.load(Ordering::Relaxed) as f64 / 1_000.0,
+            SinkBackend::Headless { metrics, .. } => {
+                metrics.output_latency_us.load(Ordering::Relaxed) as f64 / 1_000.0
+            }
             #[cfg(target_os = "android")]
             SinkBackend::Android { metrics, .. } => metrics.output_latency_ms(),
         }
@@ -1225,7 +1506,9 @@ impl Sink {
 
     fn rms_dbfs(&self) -> f32 {
         match &self.backend {
-            SinkBackend::Headless { metrics, .. } => f32::from_bits(metrics.rms_dbfs.load(Ordering::Relaxed)),
+            SinkBackend::Headless { metrics, .. } => {
+                f32::from_bits(metrics.rms_dbfs.load(Ordering::Relaxed))
+            }
             #[cfg(target_os = "android")]
             SinkBackend::Android { metrics, .. } => metrics.rms_dbfs(),
         }
@@ -1233,7 +1516,9 @@ impl Sink {
 
     fn peak_dbfs(&self) -> f32 {
         match &self.backend {
-            SinkBackend::Headless { metrics, .. } => f32::from_bits(metrics.peak_dbfs.load(Ordering::Relaxed)),
+            SinkBackend::Headless { metrics, .. } => {
+                f32::from_bits(metrics.peak_dbfs.load(Ordering::Relaxed))
+            }
             #[cfg(target_os = "android")]
             SinkBackend::Android { metrics, .. } => metrics.peak_dbfs(),
         }

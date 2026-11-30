@@ -82,7 +82,9 @@ impl Drop for WinCaptureStream {
 }
 
 fn join(worker: JoinHandle<Result<()>>) -> Result<()> {
-    worker.join().map_err(|_| "WASAPI capture thread panicked")?
+    worker
+        .join()
+        .map_err(|_| "WASAPI capture thread panicked")?
 }
 
 struct CaptureWorker<F> {

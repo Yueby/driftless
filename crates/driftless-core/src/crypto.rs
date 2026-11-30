@@ -1,9 +1,9 @@
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Tag, aead::AeadInPlace};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use chacha20poly1305::{aead::AeadInPlace, ChaCha20Poly1305, KeyInit, Tag};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::protocol::{AEAD_TAG_LEN, MAX_SAFE_UDP_PAYLOAD, MEDIA_HEADER_LEN, MediaHeader, flags};
+use crate::protocol::{flags, MediaHeader, AEAD_TAG_LEN, MAX_SAFE_UDP_PAYLOAD, MEDIA_HEADER_LEN};
 
 pub const NOISE_PARAMS: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
 pub const MEDIA_KEY_LEN: usize = 32;
@@ -35,8 +35,14 @@ impl IdentityKeypair {
     pub fn generate() -> Result<Self, CryptoError> {
         let keypair = snow::Builder::new(NOISE_PARAMS.parse()?).generate_keypair()?;
         Ok(Self {
-            private: keypair.private.try_into().map_err(|_| CryptoError::InvalidKey)?,
-            public: keypair.public.try_into().map_err(|_| CryptoError::InvalidKey)?,
+            private: keypair
+                .private
+                .try_into()
+                .map_err(|_| CryptoError::InvalidKey)?,
+            public: keypair
+                .public
+                .try_into()
+                .map_err(|_| CryptoError::InvalidKey)?,
         })
     }
 
@@ -57,7 +63,10 @@ impl IdentityKeypair {
 }
 
 fn decode_key(encoded: &str) -> Result<[u8; 32], CryptoError> {
-    STANDARD.decode(encoded)?.try_into().map_err(|_| CryptoError::InvalidKey)
+    STANDARD
+        .decode(encoded)?
+        .try_into()
+        .map_err(|_| CryptoError::InvalidKey)
 }
 
 pub fn key_fingerprint(public_key: &[u8]) -> String {
@@ -84,15 +93,19 @@ pub struct NoiseHandshakeOutcome {
 
 impl NoiseHandshake {
     pub fn new_initiator(local: &IdentityKeypair) -> Result<Self, CryptoError> {
-        Ok(Self(snow::Builder::new(NOISE_PARAMS.parse()?)
-            .local_private_key(&local.private)?
-            .build_initiator()?))
+        Ok(Self(
+            snow::Builder::new(NOISE_PARAMS.parse()?)
+                .local_private_key(&local.private)?
+                .build_initiator()?,
+        ))
     }
 
     pub fn new_responder(local: &IdentityKeypair) -> Result<Self, CryptoError> {
-        Ok(Self(snow::Builder::new(NOISE_PARAMS.parse()?)
-            .local_private_key(&local.private)?
-            .build_responder()?))
+        Ok(Self(
+            snow::Builder::new(NOISE_PARAMS.parse()?)
+                .local_private_key(&local.private)?
+                .build_responder()?,
+        ))
     }
 
     pub fn write_message(&mut self, payload: &[u8]) -> Result<Vec<u8>, CryptoError> {
@@ -112,8 +125,11 @@ impl NoiseHandshake {
     }
 
     pub fn remote_static_pubkey(&self) -> Result<[u8; 32], CryptoError> {
-        self.0.get_remote_static()
-            .ok_or(CryptoError::InvalidKey)?.try_into().map_err(|_| CryptoError::InvalidKey)
+        self.0
+            .get_remote_static()
+            .ok_or(CryptoError::InvalidKey)?
+            .try_into()
+            .map_err(|_| CryptoError::InvalidKey)
     }
 
     pub fn into_outcome(self) -> Result<NoiseHandshakeOutcome, CryptoError> {
@@ -143,7 +159,9 @@ pub struct MediaCipher(ChaCha20Poly1305);
 
 impl std::fmt::Debug for MediaCipher {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("MediaCipher").finish_non_exhaustive()
+        formatter
+            .debug_struct("MediaCipher")
+            .finish_non_exhaustive()
     }
 }
 
@@ -152,27 +170,43 @@ impl MediaCipher {
         Self(ChaCha20Poly1305::new(key.into()))
     }
 
-    pub fn encrypt_packet_in_place(&self, header: &MediaHeader, packet: &mut [u8]) -> Result<usize, CryptoError> {
+    pub fn encrypt_packet_in_place(
+        &self,
+        header: &MediaHeader,
+        packet: &mut [u8],
+    ) -> Result<usize, CryptoError> {
         let payload_len = checked_payload_len(header)?;
         let wire_len = MEDIA_HEADER_LEN + payload_len + AEAD_TAG_LEN;
         let packet = packet.get_mut(..wire_len).ok_or(CryptoError::Aead)?;
         let (aad, body) = packet.split_at_mut(MEDIA_HEADER_LEN);
         let (payload, tag_bytes) = body.split_at_mut(payload_len);
         header.encode(aad).map_err(|_| CryptoError::Aead)?;
-        let tag = self.0.encrypt_in_place_detached(&build_nonce(header).into(), aad, payload)
+        let tag = self
+            .0
+            .encrypt_in_place_detached(&build_nonce(header).into(), aad, payload)
             .map_err(|_| CryptoError::Aead)?;
         tag_bytes.copy_from_slice(&tag);
         Ok(wire_len)
     }
 
-    pub fn decrypt_packet_in_place(&self, header: &MediaHeader, packet: &mut [u8]) -> Result<usize, CryptoError> {
+    pub fn decrypt_packet_in_place(
+        &self,
+        header: &MediaHeader,
+        packet: &mut [u8],
+    ) -> Result<usize, CryptoError> {
         let payload_len = checked_payload_len(header)?;
         if MediaHeader::decode(packet).as_ref().ok() != Some(header) {
             return Err(CryptoError::Aead);
         }
         let (aad, body) = packet.split_at_mut(MEDIA_HEADER_LEN);
         let (payload, tag_bytes) = body.split_at_mut(payload_len);
-        self.0.decrypt_in_place_detached(&build_nonce(header).into(), aad, payload, Tag::from_slice(tag_bytes))
+        self.0
+            .decrypt_in_place_detached(
+                &build_nonce(header).into(),
+                aad,
+                payload,
+                Tag::from_slice(tag_bytes),
+            )
             .map_err(|_| CryptoError::Aead)?;
         Ok(payload_len)
     }
@@ -209,7 +243,10 @@ mod tests {
         assert_eq!(client_keys.public, decoded.public);
         let mut client = NoiseHandshake::new_initiator(&client_keys).unwrap();
         let mut server = NoiseHandshake::new_responder(&server_keys).unwrap();
-        assert!(NoiseHandshake::new_initiator(&client_keys).unwrap().into_outcome().is_err());
+        assert!(NoiseHandshake::new_initiator(&client_keys)
+            .unwrap()
+            .into_outcome()
+            .is_err());
 
         let message = client.write_message(&[]).unwrap();
         assert!(server.read_message(&message).unwrap().is_empty());
@@ -221,7 +258,8 @@ mod tests {
         };
         let json = serde_json::to_vec(&payload).unwrap();
         let message = client.write_message(&json).unwrap();
-        let received: NoisePairPayload = serde_json::from_slice(&server.read_message(&message).unwrap()).unwrap();
+        let received: NoisePairPayload =
+            serde_json::from_slice(&server.read_message(&message).unwrap()).unwrap();
         assert!(received == payload);
 
         let client = client.into_outcome().unwrap();
@@ -229,8 +267,14 @@ mod tests {
         assert_eq!(client.remote_static_pubkey, server_keys.public);
         assert_eq!(server.remote_static_pubkey, client_keys.public);
         assert_eq!(client.remote_pubkey_b64, server_keys.public_key_b64());
-        assert_eq!(client.remote_fingerprint, key_fingerprint(&server_keys.public));
-        assert_eq!(key_fingerprint(&[0xAB, 0xCD, 0xEF, 0x01, 0x02]), "A9CD-EF01");
+        assert_eq!(
+            client.remote_fingerprint,
+            key_fingerprint(&server_keys.public)
+        );
+        assert_eq!(
+            key_fingerprint(&[0xAB, 0xCD, 0xEF, 0x01, 0x02]),
+            "A9CD-EF01"
+        );
         assert_eq!(client.sas_code, server.sas_code);
         assert_eq!(client.sas_code.len(), 7);
         assert_eq!(client.sas_code.as_bytes()[3], b'-');
@@ -248,28 +292,63 @@ mod tests {
             sample_counter: 10,
             tx_timestamp_us: 20,
         };
-        let duplicate = MediaHeader { flags: header.flags | flags::DUPLICATE, ..header };
-        assert_eq!(build_nonce(&header), [0x78, 0x56, 0x34, 0x12, 0x32, 0x54, 0x76, 0x98, 0xcd, 0xab, 0, 0]);
+        let duplicate = MediaHeader {
+            flags: header.flags | flags::DUPLICATE,
+            ..header
+        };
+        assert_eq!(
+            build_nonce(&header),
+            [0x78, 0x56, 0x34, 0x12, 0x32, 0x54, 0x76, 0x98, 0xcd, 0xab, 0, 0]
+        );
         assert_eq!(build_nonce(&duplicate)[10], 1);
 
         const WIRE_LEN: usize = MEDIA_HEADER_LEN + 3 + AEAD_TAG_LEN;
         let mut primary = [0; WIRE_LEN];
         primary[MEDIA_HEADER_LEN..][..3].copy_from_slice(b"pcm");
         let mut redundant = primary;
-        assert_eq!(cipher.encrypt_packet_in_place(&header, &mut primary).unwrap(), WIRE_LEN);
-        assert_eq!(cipher.encrypt_packet_in_place(&duplicate, &mut redundant).unwrap(), WIRE_LEN);
-        assert_ne!(primary[MEDIA_HEADER_LEN..][..3], redundant[MEDIA_HEADER_LEN..][..3]);
+        assert_eq!(
+            cipher
+                .encrypt_packet_in_place(&header, &mut primary)
+                .unwrap(),
+            WIRE_LEN
+        );
+        assert_eq!(
+            cipher
+                .encrypt_packet_in_place(&duplicate, &mut redundant)
+                .unwrap(),
+            WIRE_LEN
+        );
+        assert_ne!(
+            primary[MEDIA_HEADER_LEN..][..3],
+            redundant[MEDIA_HEADER_LEN..][..3]
+        );
 
         let mut tampered = primary;
         tampered[24] ^= 1;
         let tampered_header = MediaHeader::decode(&tampered).unwrap();
-        assert!(cipher.decrypt_packet_in_place(&tampered_header, &mut tampered).is_err());
+        assert!(cipher
+            .decrypt_packet_in_place(&tampered_header, &mut tampered)
+            .is_err());
         let mut tampered = primary;
         tampered[WIRE_LEN - 1] ^= 1;
-        assert!(cipher.decrypt_packet_in_place(&header, &mut tampered).is_err());
-        assert!(cipher.decrypt_packet_in_place(&header, &mut primary[..WIRE_LEN - 1]).is_err());
-        assert_eq!(cipher.decrypt_packet_in_place(&header, &mut primary).unwrap(), 3);
-        assert_eq!(cipher.decrypt_packet_in_place(&duplicate, &mut redundant).unwrap(), 3);
+        assert!(cipher
+            .decrypt_packet_in_place(&header, &mut tampered)
+            .is_err());
+        assert!(cipher
+            .decrypt_packet_in_place(&header, &mut primary[..WIRE_LEN - 1])
+            .is_err());
+        assert_eq!(
+            cipher
+                .decrypt_packet_in_place(&header, &mut primary)
+                .unwrap(),
+            3
+        );
+        assert_eq!(
+            cipher
+                .decrypt_packet_in_place(&duplicate, &mut redundant)
+                .unwrap(),
+            3
+        );
         assert_eq!(&primary[MEDIA_HEADER_LEN..][..3], b"pcm");
         assert_eq!(&redundant[MEDIA_HEADER_LEN..][..3], b"pcm");
     }

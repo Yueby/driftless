@@ -450,7 +450,6 @@ void main() {
             clockSkewPpm: -3.25,
           ),
           instanceId: BigInt.from(42),
-          jniId: null,
           localIps: const ['192.168.31.10'],
           networkError: null,
           probeTryExclusive: false,

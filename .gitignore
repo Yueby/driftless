@@ -23,7 +23,10 @@ app/ios/Flutter/ephemeral/
 app/android/.gradle/
 app/android/captures/
 app/android/local.properties
+app/android/key.properties
 app/android/app/src/main/jniLibs/
+*.jks
+*.keystore
 *.iml
 *.ipr
 *.iws

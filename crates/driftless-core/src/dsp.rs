@@ -67,9 +67,8 @@ impl AudioResampler {
         input_interleaved: &[f32],
         output_interleaved: &mut [f32],
     ) -> Result<(usize, usize), String> {
-        let input =
-            InterleavedSlice::new(input_interleaved, CHANNELS, self.input_frames_next())
-                .map_err(|_| String::new())?;
+        let input = InterleavedSlice::new(input_interleaved, CHANNELS, self.input_frames_next())
+            .map_err(|_| String::new())?;
         let mut output =
             InterleavedSlice::new_mut(output_interleaved, CHANNELS, self.output_frames_next())
                 .map_err(|_| String::new())?;
@@ -198,7 +197,9 @@ mod tests {
                     source_frame += 1;
                 }
                 assert_eq!(
-                    resampler.process_interleaved(&input[..frames * 2], &mut output).unwrap(),
+                    resampler
+                        .process_interleaved(&input[..frames * 2], &mut output)
+                        .unwrap(),
                     (frames, 192)
                 );
                 for frame in output.chunks_exact(2) {
@@ -269,7 +270,10 @@ mod tests {
         assert!((rms - 10.0 * (1.0_f32 / 3.0).log10()).abs() < 1e-6);
         assert_eq!(peak, 0.0);
         safety.force_silence();
-        assert_eq!(safety.process_interleaved(&mut samples, false), (-120.0, -120.0));
+        assert_eq!(
+            safety.process_interleaved(&mut samples, false),
+            (-120.0, -120.0)
+        );
         assert_eq!(samples, [0.0; 6]);
     }
 }

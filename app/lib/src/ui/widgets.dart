@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
-import 'package:prism_ui/shapes/shapes.dart';
+import 'package:prism_ui/shapes/shapes.dart' as shapes;
 
 import 'format.dart';
 import 'glyphs.dart';
@@ -172,10 +172,10 @@ class ScallopedHeroButton extends StatefulWidget {
 }
 
 class _ScallopedHeroButtonState extends State<ScallopedHeroButton>
-    with TickerProviderStateMixin {
-  static final _morph = Morph(
-    MaterialShapes.cookie9Sided,
-    MaterialShapes.cookie12Sided,
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  static final _morph = shapes.Morph(
+    shapes.MaterialShapes.cookie9Sided,
+    shapes.MaterialShapes.cookie12Sided,
   );
 
   late final AnimationController _morphController = AnimationController(
@@ -183,7 +183,7 @@ class _ScallopedHeroButtonState extends State<ScallopedHeroButton>
     duration: const Duration(milliseconds: 420),
     value: widget.isRunning ? 1.0 : 0.0,
   );
-  late final Animation<double> _morphCurve = CurvedAnimation(
+  late final CurvedAnimation _morphCurve = CurvedAnimation(
     parent: _morphController,
     curve: Easing.emphasizedDecelerate,
     reverseCurve: Easing.standard,
@@ -194,30 +194,83 @@ class _ScallopedHeroButtonState extends State<ScallopedHeroButton>
     duration: const Duration(seconds: 18),
   );
 
+  late final Listenable _repaint = Listenable.merge([
+    _morphCurve,
+    _spinController,
+  ]);
+  final _ScallopedPathCache _pathCache = _ScallopedPathCache();
+
+  bool _disableMotion = false;
+  bool _tickerEnabled = true;
+  bool _appVisible = true;
+
+  static bool _isLifecycleVisible(AppLifecycleState? state) =>
+      state == null ||
+      state == AppLifecycleState.resumed ||
+      state == AppLifecycleState.inactive;
+
+  bool get _shouldSpin =>
+      widget.isRunning && !_disableMotion && _tickerEnabled && _appVisible;
+
+  void _syncSpin() {
+    if (_shouldSpin) {
+      if (!_spinController.isAnimating) {
+        _spinController.repeat();
+      }
+    } else if (_spinController.isAnimating) {
+      _spinController.stop();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    if (widget.isRunning) {
-      _spinController.repeat();
+    WidgetsBinding.instance.addObserver(this);
+    _appVisible = _isLifecycleVisible(WidgetsBinding.instance.lifecycleState);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableMotion = context.disableAnimations;
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    if (disableMotion != _disableMotion) {
+      _disableMotion = disableMotion;
+      if (_disableMotion) {
+        _morphController.value = widget.isRunning ? 1.0 : 0.0;
+      }
     }
+    _tickerEnabled = tickerEnabled;
+    _syncSpin();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final visible = _isLifecycleVisible(state);
+    if (visible == _appVisible) return;
+    _appVisible = visible;
+    _syncSpin();
   }
 
   @override
   void didUpdateWidget(ScallopedHeroButton oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.isRunning != oldWidget.isRunning) {
-      if (widget.isRunning) {
+      if (_disableMotion || !_tickerEnabled) {
+        _morphController.value = widget.isRunning ? 1.0 : 0.0;
+      } else if (widget.isRunning) {
         _morphController.forward();
-        _spinController.repeat();
       } else {
         _morphController.reverse();
-        _spinController.stop();
       }
+      _syncSpin();
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _morphCurve.dispose();
     _morphController.dispose();
     _spinController.dispose();
     super.dispose();
@@ -226,7 +279,7 @@ class _ScallopedHeroButtonState extends State<ScallopedHeroButton>
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
-    final disableMotion = context.disableAnimations;
+    final disableMotion = _disableMotion;
     final fillColor = cs.primary;
     final iconColor = cs.onPrimary;
     final glowColor = widget.isRunning
@@ -236,108 +289,106 @@ class _ScallopedHeroButtonState extends State<ScallopedHeroButton>
         : cs.primary.withValues(
             alpha: cs.brightness == Brightness.dark ? 0.14 : 0.08,
           );
+    final highlightColor = Colors.white.withValues(
+      alpha: cs.brightness == Brightness.dark ? 0.14 : 0.22,
+    );
 
-    return Semantics(
-      button: true,
-      enabled: !widget.busy,
-      label: widget.semanticLabel,
-      child: ElasticPress(
+    return RepaintBoundary(
+      child: Semantics(
+        button: true,
         enabled: !widget.busy,
-        maxGrowth: 10,
-        child: ElasticHover(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.busy ? null : widget.onPressed,
-            child: MouseRegion(
-              cursor: widget.busy
-                  ? SystemMouseCursors.basic
-                  : SystemMouseCursors.click,
-              child: SizedBox.square(
-                dimension: widget.size,
-                child: Stack(
-                  alignment: Alignment.center,
-                  clipBehavior: Clip.none,
-                  children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 320),
-                      curve: Easing.standard,
-                      width: widget.size * (widget.isRunning ? 0.96 : 0.82),
-                      height: widget.size * (widget.isRunning ? 0.96 : 0.82),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: glowColor,
-                            blurRadius: widget.isRunning ? 24 : 14,
-                            spreadRadius: widget.isRunning ? 3 : 0,
-                          ),
-                        ],
-                      ),
-                    ),
-                    RepaintBoundary(
-                      child: AnimatedBuilder(
-                        animation: Listenable.merge([
-                          _morphCurve,
-                          _spinController,
-                        ]),
-                        builder: (context, _) {
-                          final angle = disableMotion
-                              ? 0.0
-                              : _spinController.value * math.pi * 2;
-                          return CustomPaint(
-                            size: Size.square(widget.size),
-                            painter: _ScallopedPolygonPainter(
-                              morph: _morph,
-                              progress: _morphCurve.value,
-                              rotation: angle,
-                              color: fillColor,
-                              highlight: Colors.white.withValues(
-                                alpha: cs.brightness == Brightness.dark
-                                    ? 0.14
-                                    : 0.22,
-                              ),
+        label: widget.semanticLabel,
+        child: ElasticPress(
+          enabled: !widget.busy,
+          maxGrowth: 10,
+          child: ElasticHover(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.busy ? null : widget.onPressed,
+              child: MouseRegion(
+                cursor: widget.busy
+                    ? SystemMouseCursors.basic
+                    : SystemMouseCursors.click,
+                child: SizedBox.square(
+                  dimension: widget.size,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
+                    children: [
+                      AnimatedContainer(
+                        duration: disableMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 320),
+                        curve: Easing.standard,
+                        width: widget.size * (widget.isRunning ? 0.96 : 0.82),
+                        height: widget.size * (widget.isRunning ? 0.96 : 0.82),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: glowColor,
+                              blurRadius: widget.isRunning ? 24 : 14,
+                              spreadRadius: widget.isRunning ? 3 : 0,
                             ),
+                          ],
+                        ),
+                      ),
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          size: Size.square(widget.size),
+                          willChange: _shouldSpin,
+                          painter: _ScallopedPolygonPainter(
+                            morph: _morph,
+                            progress: _morphCurve,
+                            spin: _spinController,
+                            disableMotion: disableMotion,
+                            color: fillColor,
+                            highlight: highlightColor,
+                            cache: _pathCache,
+                            repaint: _repaint,
+                          ),
+                        ),
+                      ),
+                      AnimatedSwitcher(
+                        duration: disableMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 220),
+                        switchInCurve: Easing.emphasizedDecelerate,
+                        switchOutCurve: Easing.standardAccelerate,
+                        layoutBuilder: (currentChild, previousChildren) {
+                          final seenKeys = <Key?>{currentChild?.key};
+                          final dedupedPrevious = <Widget>[];
+                          for (final child in previousChildren.reversed) {
+                            if (seenKeys.add(child.key)) {
+                              dedupedPrevious.add(child);
+                            }
+                          }
+                          return Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              ...dedupedPrevious.reversed,
+                              ?currentChild,
+                            ],
                           );
                         },
+                        child: widget.busy
+                            ? ActivityIndicator(
+                                key: const ValueKey('busy'),
+                                size: 26,
+                                color: iconColor,
+                              )
+                            : GlyphIcon(
+                                widget.isRunning
+                                    ? DriftlessGlyphs.stop
+                                    : DriftlessGlyphs.play,
+                                key: ValueKey(widget.isRunning),
+                                fill: 1,
+                                size: 28,
+                                color: iconColor,
+                              ),
                       ),
-                    ),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      switchInCurve: Easing.emphasizedDecelerate,
-                      switchOutCurve: Easing.standardAccelerate,
-                      layoutBuilder: (currentChild, previousChildren) {
-                        final seenKeys = <Key?>{currentChild?.key};
-                        final dedupedPrevious = <Widget>[];
-                        for (final child in previousChildren.reversed) {
-                          if (seenKeys.add(child.key)) {
-                            dedupedPrevious.add(child);
-                          }
-                        }
-                        return Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            ...dedupedPrevious.reversed,
-                            ?currentChild,
-                          ],
-                        );
-                      },
-                      child: widget.busy
-                          ? ActivityIndicator(
-                              key: const ValueKey('busy'),
-                              size: 26,
-                              color: iconColor,
-                            )
-                          : GlyphIcon(
-                              widget.isRunning
-                                  ? DriftlessGlyphs.stop
-                                  : DriftlessGlyphs.play,
-                              key: ValueKey(widget.isRunning),
-                              fill: 1,
-                              size: 28,
-                              color: iconColor,
-                            ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -348,56 +399,151 @@ class _ScallopedHeroButtonState extends State<ScallopedHeroButton>
   }
 }
 
+class _ScallopedPathCache {
+  Size? _endpointSize;
+  Path? _idlePath;
+  Path? _activePath;
+
+  Size? _morphSize;
+  double? _morphProgress;
+  final Path _morphPath = Path();
+
+  final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
+  final Paint _rimPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.4;
+  Color? _rimHighlight;
+  Size? _rimSize;
+
+  Path pathFor(shapes.Morph morph, double progress, Size size) {
+    final p = progress.clamp(0.0, 1.0);
+    if (_endpointSize != size) {
+      _endpointSize = size;
+      _idlePath = null;
+      _activePath = null;
+    }
+    if (p <= 0.0) {
+      return _idlePath ??= _buildScaledCubics(
+        shapes.MaterialShapes.cookie9Sided.cubics,
+        size,
+      );
+    }
+    if (p >= 1.0) {
+      return _activePath ??= _buildScaledCubics(
+        shapes.MaterialShapes.cookie12Sided.cubics,
+        size,
+      );
+    }
+    if (_morphSize != size || _morphProgress != p) {
+      _morphSize = size;
+      _morphProgress = p;
+      _writeScaledCubics(_morphPath, morph.asCubics(p), size);
+    }
+    return _morphPath;
+  }
+
+  Paint fillPaintFor(Color color) {
+    if (_fillPaint.color != color) {
+      _fillPaint.color = color;
+    }
+    return _fillPaint;
+  }
+
+  Paint rimPaintFor(Color highlight, Size size) {
+    if (_rimHighlight != highlight || _rimSize != size) {
+      _rimHighlight = highlight;
+      _rimSize = size;
+      _rimPaint.shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [highlight, const Color(0x00FFFFFF)],
+      ).createShader(Offset.zero & size);
+    }
+    return _rimPaint;
+  }
+
+  static Path _buildScaledCubics(List<shapes.Cubic> cubics, Size size) {
+    final path = Path();
+    _writeScaledCubics(path, cubics, size);
+    return path;
+  }
+
+  static void _writeScaledCubics(
+    Path target,
+    List<shapes.Cubic> cubics,
+    Size size,
+  ) {
+    target.reset();
+    if (cubics.isEmpty) return;
+    final sx = size.width;
+    final sy = size.height;
+    target.moveTo(cubics.first.anchor0X * sx, cubics.first.anchor0Y * sy);
+    for (final c in cubics) {
+      target.cubicTo(
+        c.control0X * sx,
+        c.control0Y * sy,
+        c.control1X * sx,
+        c.control1Y * sy,
+        c.anchor1X * sx,
+        c.anchor1Y * sy,
+      );
+    }
+    target.close();
+  }
+}
+
 class _ScallopedPolygonPainter extends CustomPainter {
   const _ScallopedPolygonPainter({
     required this.morph,
     required this.progress,
-    required this.rotation,
+    required this.spin,
+    required this.disableMotion,
     required this.color,
     required this.highlight,
+    required this.cache,
+    required super.repaint,
   });
 
-  final Morph morph;
-  final double progress;
-  final double rotation;
+  final shapes.Morph morph;
+  final Animation<double> progress;
+  final Animation<double> spin;
+  final bool disableMotion;
   final Color color;
   final Color highlight;
+  final _ScallopedPathCache cache;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final unitPath = morph.toPath(progress: progress.clamp(0.0, 1.0));
-    final matrix = Matrix4.diagonal3Values(size.width, size.height, 1.0);
-    final scaled = unitPath.transform(matrix.storage);
+    if (size.isEmpty) return;
 
-    canvas.save();
-    canvas.translate(size.width / 2, size.height / 2);
-    canvas.rotate(rotation);
-    canvas.translate(-size.width / 2, -size.height / 2);
+    final path = cache.pathFor(morph, progress.value, size);
+    final fillPaint = cache.fillPaintFor(color);
+    final rimPaint = cache.rimPaintFor(highlight, size);
+    final angle = disableMotion ? 0.0 : spin.value * math.pi * 2;
 
-    final fillPaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill;
-    canvas.drawPath(scaled, fillPaint);
-
-    final rimPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [highlight, const Color(0x00FFFFFF)],
-      ).createShader(Offset.zero & size)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
-    canvas.drawPath(scaled, rimPaint);
-
-    canvas.restore();
+    if (angle != 0.0) {
+      canvas.save();
+      canvas.translate(size.width / 2, size.height / 2);
+      canvas.rotate(angle);
+      canvas.translate(-size.width / 2, -size.height / 2);
+      canvas.drawPath(path, fillPaint);
+      canvas.drawPath(path, rimPaint);
+      canvas.restore();
+    } else {
+      canvas.drawPath(path, fillPaint);
+      canvas.drawPath(path, rimPaint);
+    }
   }
 
   @override
   bool shouldRepaint(_ScallopedPolygonPainter oldDelegate) =>
+      oldDelegate.morph != morph ||
       oldDelegate.progress != progress ||
-      oldDelegate.rotation != rotation ||
+      oldDelegate.spin != spin ||
+      oldDelegate.disableMotion != disableMotion ||
       oldDelegate.color != color ||
-      oldDelegate.highlight != highlight;
+      oldDelegate.highlight != highlight ||
+      oldDelegate.cache != cache;
 }
 
 /// Soft tonal right-side wave backdrop inside the Hero Status Card.

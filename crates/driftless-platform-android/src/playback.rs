@@ -94,8 +94,12 @@ impl AndroidPlaybackStream {
                         compute_rms_peak_dbfs(output)
                     }
                 };
-                data_metrics.rms_dbfs.store(rms.to_bits(), Ordering::Relaxed);
-                data_metrics.peak_dbfs.store(peak.to_bits(), Ordering::Relaxed);
+                data_metrics
+                    .rms_dbfs
+                    .store(rms.to_bits(), Ordering::Relaxed);
+                data_metrics
+                    .peak_dbfs
+                    .store(peak.to_bits(), Ordering::Relaxed);
                 data_metrics
                     .frames_played
                     .fetch_add(frames as u64, Ordering::Relaxed);

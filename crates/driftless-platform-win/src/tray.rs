@@ -1,18 +1,18 @@
 use std::mem::size_of;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
+use windows::core::{w, Error, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Shell::{
-    ExtractIconExW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW, Shell_NotifyIconW,
+    ExtractIconExW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, Error, PCWSTR, w};
 
 use crate::{Result, WinTrayAction};
 
@@ -282,7 +282,9 @@ fn run_tray(
         if !added {
             let err = Error::from_thread();
             let _ = unsafe { DestroyWindow(hwnd) };
-            return Err(format!("Shell_NotifyIconW failed to add the Driftless tray icon: {err}").into());
+            return Err(
+                format!("Shell_NotifyIconW failed to add the Driftless tray icon: {err}").into(),
+            );
         }
         lock_shared(&state.shared).hwnd = Some(hwnd.0 as isize);
         if ready.send(Ok(())).is_ok() {
@@ -436,7 +438,10 @@ mod tests {
     fn fill_tooltip_truncates_utf16_safely_and_stops_at_nul() {
         let mut buf = [0u16; 128];
         fill_tooltip("Driftless\0hidden", &mut buf);
-        assert_eq!(&buf[..9], "Driftless".encode_utf16().collect::<Vec<_>>().as_slice());
+        assert_eq!(
+            &buf[..9],
+            "Driftless".encode_utf16().collect::<Vec<_>>().as_slice()
+        );
         assert_eq!(buf[9], 0);
 
         let mut long_buf = [0u16; 128];
@@ -458,7 +463,9 @@ mod tests {
             Err(_) if !has_shell_tray => {
                 // Headless or UI-isolated session without Explorer Shell_TrayWnd.
             }
-            Err(error) => panic!("unexpected tray startup failure with Shell_TrayWnd present: {error}"),
+            Err(error) => {
+                panic!("unexpected tray startup failure with Shell_TrayWnd present: {error}")
+            }
         }
     }
 }

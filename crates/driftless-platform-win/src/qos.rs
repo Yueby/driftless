@@ -1,14 +1,14 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::os::windows::io::AsRawSocket;
 
+use windows::core::{s, BOOL, PCWSTR};
 use windows::Win32::Foundation::{FreeLibrary, HANDLE, HMODULE};
 use windows::Win32::Networking::WinSock::{
-    AF_INET, AF_INET6, IN_ADDR, IN_ADDR_0, IN6_ADDR, IN6_ADDR_0, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
-    SOCKADDR_IN6_0, SOCKET,
+    AF_INET, AF_INET6, IN6_ADDR, IN6_ADDR_0, IN_ADDR, IN_ADDR_0, SOCKADDR, SOCKADDR_IN,
+    SOCKADDR_IN6, SOCKADDR_IN6_0, SOCKET,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
-use windows::core::{BOOL, PCWSTR, s};
 
 #[repr(C)]
 struct QosVersion {
@@ -39,7 +39,9 @@ impl QwaveLibrary {
         for (target, unit) in path[len..].iter_mut().zip(suffix.encode_utf16()) {
             *target = unit;
         }
-        unsafe { LoadLibraryW(PCWSTR(path.as_ptr())) }.ok().map(Self)
+        unsafe { LoadLibraryW(PCWSTR(path.as_ptr())) }
+            .ok()
+            .map(Self)
     }
 }
 

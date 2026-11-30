@@ -8,6 +8,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 import 'src/bridge.dart';
 import 'src/rust/api.dart';
+import 'src/settings_store.dart';
 import 'src/ui/appearance_state.dart';
 import 'src/ui/appearance_view.dart';
 import 'src/ui/dashboard_view.dart';
@@ -243,7 +244,14 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   // Shared 20 Hz engine telemetry polling (no StreamSink)
   late final Timer _poller;
   late final BigInt _instanceId;
-  late FfiEngineSnapshot _snapshot;
+  late final ValueNotifier<FfiEngineSnapshot> _snapshotNotifier;
+  FfiEngineSnapshot get _snapshot => _snapshotNotifier.value;
+  // Bumped whenever the sparkline histories change.
+  final _chartNotifier = ValueNotifier<int>(0);
+  late final Listenable _telemetry = Listenable.merge([
+    _snapshotNotifier,
+    _chartNotifier,
+  ]);
 
   // Rolling 36-point sparkline histories
   int _pollTicks = 0;
@@ -261,39 +269,19 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   int _levelRevision = 0;
 
   // Network & singleton metadata
-  int? _jniId;
   List<String> _localIps = [];
   String? _networkError;
 
-  // Persisted automation & multi-device preferences
-  final _deviceNameController = TextEditingController();
-  bool _autoConnectTrusted = false;
-  bool _autoStartReceiverOnLaunch = false;
-  bool _autoReconnect = true;
-  bool _muteLocalOnStream = false;
-  bool _closeToTray = true;
-  bool _launchAtStartup = false;
-  bool _pauseOnNoisy = true;
-  String? _preferredPeerPubkey;
-  String _multiDevicePolicy = 'reject_busy';
+  // Persisted preferences (automation, multi-device, receiver, sender)
+  final _settings = SettingsStore();
   bool _autoConnectSuppressed = false;
   bool _multiTrustedHintShown = false;
-
-  // Android Receiver state
-  final _receiverPort = TextEditingController(text: '19480');
-  double _targetBufferMs = 24.0;
-  bool _adaptiveJitter = true;
-  bool _receiverTryExclusive = false;
 
   // Windows Sender state
   SenderTarget? _lastTarget;
   final _discoveryOrder = <({bool usb, String id}), int>{};
   final _lastTrustedHosts = <String, String>{};
-  String _captureMode = 'process_loopback';
-  String _sampleFormat = 's24';
-  String _redundancyMode = 'auto';
   List<FfiAudioEndpoint> _endpoints = [];
-  String? _selectedDeviceId;
   bool _loadingEndpoints = false;
   List<FfiDiscoveredReceiver> _discoveredReceivers = [];
   List<FfiUsbDevice> _usbDevices = [];
@@ -336,9 +324,9 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   void initState() {
     super.initState();
     _instanceId = engineInstanceId();
-    _hydratePersistedSettings();
+    _settings.hydrate(isAndroid: _isAndroid);
 
-    _snapshot = getSnapshot();
+    _snapshotNotifier = ValueNotifier<FfiEngineSnapshot>(getSnapshot());
     _lastObservedState = _snapshot.state;
     _lastPairedSeq = _snapshot.lastPairedPeer?.seq ?? BigInt.zero;
     _syncLoadingBar();
@@ -346,16 +334,16 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     // Sync live controls when attaching to an already-running headless engine
     if (_isReceiverRunning) {
       if (_snapshot.targetBufferMs > 0) {
-        _targetBufferMs = _snapshot.targetBufferMs;
+        _settings.targetBufferMs = _snapshot.targetBufferMs;
       }
-      _adaptiveJitter = _snapshot.adaptiveJitterEnabled;
+      _settings.adaptiveJitter = _snapshot.adaptiveJitterEnabled;
     }
     if (_snapshot.bindAddr case final bind? when _isReceiverRunning) {
       final idx = bind.lastIndexOf(':');
       if (idx != -1 && idx + 1 < bind.length) {
         final parsed = int.tryParse(bind.substring(idx + 1));
         if (parsed != null && parsed > 0 && parsed <= 65535) {
-          _receiverPort.text = parsed.toString();
+          _settings.receiverPort.text = parsed.toString();
         }
       }
     }
@@ -380,7 +368,9 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       unawaited(_loadRenderEndpoints());
     }
 
-    if (_isAndroid && _autoStartReceiverOnLaunch && !_isReceiverRunning) {
+    if (_isAndroid &&
+        _settings.autoStartReceiverOnLaunch &&
+        !_isReceiverRunning) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_isReceiverRunning && !_streamBusy) {
           unawaited(_toggleReceiver());
@@ -389,87 +379,8 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     }
   }
 
-  void _hydratePersistedSettings() {
-    try {
-      final saved = getSettings();
-      _deviceNameController.text = saved.deviceName;
-      _autoConnectTrusted = saved.autoConnectTrusted;
-      _autoStartReceiverOnLaunch = saved.autoStartReceiverOnLaunch;
-      _autoReconnect = saved.autoReconnect;
-      _muteLocalOnStream = saved.muteLocalOnStream;
-      _closeToTray = saved.closeToTray;
-      _launchAtStartup = saved.launchAtStartup;
-      _pauseOnNoisy = saved.pauseOnNoisy;
-      _preferredPeerPubkey =
-          (saved.preferredPeerPubkey != null &&
-              saved.preferredPeerPubkey!.isNotEmpty)
-          ? saved.preferredPeerPubkey
-          : null;
-      _multiDevicePolicy = saved.multiDevicePolicy.isNotEmpty
-          ? saved.multiDevicePolicy
-          : 'reject_busy';
-      if (saved.receiverPort >= 1 && saved.receiverPort <= 65535) {
-        _receiverPort.text = saved.receiverPort.toString();
-      }
-      if (saved.targetBufferMs > 0) {
-        _targetBufferMs = saved.targetBufferMs;
-      }
-      _adaptiveJitter = saved.adaptiveJitter;
-      _receiverTryExclusive = saved.tryExclusive;
-      if (saved.captureMode.isNotEmpty) {
-        _captureMode = saved.captureMode;
-      }
-      _selectedDeviceId = saved.selectedDeviceId;
-      if (saved.sampleFormat.isNotEmpty) {
-        _sampleFormat = saved.sampleFormat;
-      }
-      if (saved.redundancyMode.isNotEmpty) {
-        _redundancyMode = saved.redundancyMode;
-      }
-    } catch (_) {}
-    if (!_isAndroid) {
-      try {
-        _launchAtStartup = isLaunchAtStartupEnabled();
-      } catch (_) {}
-    }
-  }
-
   void _persistSettings({AppearanceSettings? appearanceOverride}) {
-    try {
-      final parsedPort = int.tryParse(_receiverPort.text.trim());
-      final port =
-          (parsedPort != null && parsedPort >= 1 && parsedPort <= 65535)
-          ? parsedPort
-          : 19480;
-      final appearance = appearanceOverride ?? widget.appearance;
-      saveSettings(
-        settings: FfiAppSettings(
-          deviceName: _deviceNameController.text.trim(),
-          autoConnectTrusted: _autoConnectTrusted,
-          autoStartReceiverOnLaunch: _autoStartReceiverOnLaunch,
-          autoReconnect: _autoReconnect,
-          muteLocalOnStream: _muteLocalOnStream,
-          closeToTray: _closeToTray,
-          launchAtStartup: _launchAtStartup,
-          pauseOnNoisy: _pauseOnNoisy,
-          preferredPeerPubkey: _preferredPeerPubkey,
-          multiDevicePolicy: _multiDevicePolicy,
-          receiverPort: port,
-          targetBufferMs: _targetBufferMs,
-          adaptiveJitter: _adaptiveJitter,
-          tryExclusive: _receiverTryExclusive,
-          captureMode: _captureMode,
-          selectedDeviceId: _selectedDeviceId,
-          sampleFormat: _sampleFormat,
-          redundancyMode: _redundancyMode,
-          themeMode: appearance.themeModeKey,
-          useSystemAccent: appearance.useDynamicColor,
-          seedColorArgb: appearance.seedColorArgb,
-          colorStyle: appearance.colorStyleKey,
-          liquidGlassQuality: appearance.liquidGlassKey,
-        ),
-      );
-    } catch (_) {}
+    _settings.persist(appearanceOverride ?? widget.appearance);
   }
 
   @override
@@ -477,8 +388,9 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     _poller.cancel();
     _barNotifier.dispose();
     _loadingNotifier.dispose();
-    _deviceNameController.dispose();
-    _receiverPort.dispose();
+    _snapshotNotifier.dispose();
+    _chartNotifier.dispose();
+    _settings.dispose();
     _udpPort.dispose();
     super.dispose();
   }
@@ -527,13 +439,24 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     if (_isAndroid) return false;
     try {
       final devices = listUsbDevices();
+      var namesChanged = false;
       for (final device in devices) {
         _discoveryOrder.putIfAbsent((
           usb: true,
           id: device.serial,
         ), () => _discoveryOrder.length);
+        // Names the engine remembered from earlier USB sessions; a live name
+        // learned from the current handshake always wins.
+        final known = device.knownName?.trim();
+        if (known != null &&
+            known.isNotEmpty &&
+            !_usbDeviceNames.containsKey(device.serial)) {
+          _usbDeviceNames[device.serial] = known;
+          namesChanged = true;
+        }
       }
       if (devices.length == _usbDevices.length &&
+          !namesChanged &&
           devices.indexed.every((item) {
             final (index, device) = item;
             final previous = _usbDevices[index];
@@ -614,7 +537,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       if (_refreshDiscoveredReceivers(notify: false)) {
         extraChanged = true;
       }
-      if (_autoConnectTrusted &&
+      if (_settings.autoConnectTrusted &&
           next.state != 'Sending' &&
           next.state != 'Reconnecting' &&
           !_streamBusy &&
@@ -627,9 +550,10 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           _multiTrustedHintShown = false;
         } else if (!_autoConnectSuppressed) {
           FfiDiscoveredReceiver? target;
-          if (_preferredPeerPubkey != null) {
+          final preferred = _settings.preferredPeerPubkey;
+          if (preferred != null) {
             target = trustedOnline
-                .where((r) => r.pubkeyB64 == _preferredPeerPubkey)
+                .where((r) => r.pubkeyB64 == preferred)
                 .firstOrNull;
           }
           target ??= trustedOnline.length == 1 ? trustedOnline.first : null;
@@ -669,7 +593,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         next.state == 'ReceivingWaiting' || next.state == 'ReceivingStreaming';
     if (nextReceiverActive &&
         next.adaptiveJitterEnabled != _snapshot.adaptiveJitterEnabled) {
-      _adaptiveJitter = next.adaptiveJitterEnabled;
+      _settings.adaptiveJitter = next.adaptiveJitterEnabled;
       extraChanged = true;
     }
 
@@ -701,9 +625,12 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       }
     }
 
-    if ((_snapshot != next || chartUpdated || extraChanged) && mounted) {
-      setState(() => _snapshot = next);
-    }
+    if (!mounted) return;
+    // Telemetry pages listen to these directly; only non-snapshot state needs
+    // a full rebuild of the home screen.
+    if (_snapshotNotifier.value != next) _snapshotNotifier.value = next;
+    if (chartUpdated) _chartNotifier.value++;
+    if (extraChanged) setState(() {});
   }
 
   double _decay(double last) {
@@ -739,13 +666,9 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
 
   Future<void> _loadNetworkDetails() async {
     try {
-      final jniId = _isAndroid
-          ? await androidService.invokeMethod<int>('getNativeInstanceId')
-          : null;
       final ips = await localIps();
       if (!mounted) return;
       setState(() {
-        _jniId = jniId;
         _localIps = ips;
         _networkError = null;
       });
@@ -761,7 +684,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     try {
       final list = await listRenderEndpoints();
       if (!mounted) return;
-      String? nextSelection = _selectedDeviceId;
+      String? nextSelection = _settings.selectedDeviceId;
       if (nextSelection == null ||
           !list.any((e) => e.deviceId == nextSelection)) {
         final def = list.where((e) => e.isDefault).firstOrNull;
@@ -769,7 +692,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       }
       setState(() {
         _endpoints = list;
-        _selectedDeviceId = nextSelection;
+        _settings.selectedDeviceId = nextSelection;
       });
     } catch (error) {
       _reportStreamError('获取播放设备失败：$error');
@@ -785,7 +708,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
 
   void _onAutoConnectTrustedChanged(bool enabled) {
     setState(() {
-      _autoConnectTrusted = enabled;
+      _settings.autoConnectTrusted = enabled;
       if (enabled) {
         _multiTrustedHintShown = false;
       }
@@ -794,17 +717,17 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   }
 
   void _onAutoStartReceiverOnLaunchChanged(bool enabled) {
-    setState(() => _autoStartReceiverOnLaunch = enabled);
+    setState(() => _settings.autoStartReceiverOnLaunch = enabled);
     _persistSettings();
   }
 
   void _onAutoReconnectChanged(bool enabled) {
-    setState(() => _autoReconnect = enabled);
+    setState(() => _settings.autoReconnect = enabled);
     _persistSettings();
   }
 
   void _onMuteLocalOnStreamChanged(bool enabled) {
-    setState(() => _muteLocalOnStream = enabled);
+    setState(() => _settings.muteLocalOnStream = enabled);
     _persistSettings();
     if (_isSenderRunning) {
       _showBanner('将在下次开始推流或重连时生效', level: BannerLevel.info);
@@ -812,42 +735,42 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   }
 
   void _onCloseToTrayChanged(bool enabled) {
-    final previous = _closeToTray;
+    final previous = _settings.closeToTray;
     try {
       setCloseToTray(enabled: enabled);
-      setState(() => _closeToTray = enabled);
+      setState(() => _settings.closeToTray = enabled);
       _persistSettings();
     } catch (error) {
       if (mounted) {
-        setState(() => _closeToTray = previous);
+        setState(() => _settings.closeToTray = previous);
       }
       _showBanner('更新托盘行为失败：$error', level: BannerLevel.error);
     }
   }
 
   void _onLaunchAtStartupChanged(bool enabled) {
-    final previous = _launchAtStartup;
+    final previous = _settings.launchAtStartup;
     try {
       setLaunchAtStartup(enabled: enabled);
-      setState(() => _launchAtStartup = enabled);
+      setState(() => _settings.launchAtStartup = enabled);
       _persistSettings();
     } catch (error) {
       if (mounted) {
-        setState(() => _launchAtStartup = previous);
+        setState(() => _settings.launchAtStartup = previous);
       }
       _showBanner('更新开机自启失败：$error', level: BannerLevel.error);
     }
   }
 
   void _onPauseOnNoisyChanged(bool enabled) {
-    setState(() => _pauseOnNoisy = enabled);
+    setState(() => _settings.pauseOnNoisy = enabled);
     _persistSettings();
   }
 
   void _onMultiDevicePolicyChanged(String policy) {
     try {
       setMultiDevicePolicy(policy: policy);
-      setState(() => _multiDevicePolicy = policy);
+      setState(() => _settings.multiDevicePolicy = policy);
       _persistSettings();
       _showBanner(
         policy == 'preempt_trusted' ? '已切换为信任设备接管模式' : '已切换为占用时拒绝新连接',
@@ -859,14 +782,14 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   }
 
   void _onSaveDeviceName() {
-    final trimmed = _deviceNameController.text.trim();
+    final trimmed = _settings.deviceNameController.text.trim();
     try {
       setDeviceName(name: trimmed);
-      _deviceNameController.text = trimmed;
+      _settings.deviceNameController.text = trimmed;
       _persistSettings();
       final next = getSnapshot();
       if (mounted) {
-        setState(() => _snapshot = next);
+        setState(() => _snapshotNotifier.value = next);
       }
       _showBanner(
         trimmed.isEmpty ? '已恢复使用系统默认设备名称' : '本机显示名称已更新为 $trimmed',
@@ -878,13 +801,13 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   }
 
   void _onTogglePreferredPeer(FfiTrustedPeer peer) {
-    final nextPubkey = _preferredPeerPubkey == peer.pubkeyB64
+    final nextPubkey = _settings.preferredPeerPubkey == peer.pubkeyB64
         ? null
         : peer.pubkeyB64;
     try {
       setPreferredPeer(pubkeyB64: nextPubkey);
       setState(() {
-        _preferredPeerPubkey = nextPubkey;
+        _settings.preferredPeerPubkey = nextPubkey;
         _multiTrustedHintShown = false;
       });
       _persistSettings();
@@ -925,7 +848,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     } finally {
       if (mounted) {
         setState(() {
-          _snapshot = getSnapshot();
+          _snapshotNotifier.value = getSnapshot();
           _streamBusy = false;
           _busyStarting = false;
         });
@@ -943,7 +866,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         await stopEngine();
       }
     } else {
-      final port = int.tryParse(_receiverPort.text.trim());
+      final port = int.tryParse(_settings.receiverPort.text.trim());
       if (port == null || port < 1 || port > 65535) {
         _reportStreamError('请输入 1–65535 之间的有效端口。', level: BannerLevel.warning);
         return;
@@ -952,16 +875,16 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       if (_isAndroid) {
         await androidService.invokeMethod<void>('startReceiverService', {
           'port': port,
-          'targetBufferMs': _targetBufferMs,
-          'tryExclusive': _receiverTryExclusive,
-          'adaptiveJitter': _adaptiveJitter,
+          'targetBufferMs': _settings.targetBufferMs,
+          'tryExclusive': _settings.receiverTryExclusive,
+          'adaptiveJitter': _settings.adaptiveJitter,
         });
       } else {
         startAudioReceiver(
           port: port,
-          targetBufferMs: _targetBufferMs,
-          tryExclusive: _receiverTryExclusive,
-          adaptiveJitter: _adaptiveJitter,
+          targetBufferMs: _settings.targetBufferMs,
+          tryExclusive: _settings.receiverTryExclusive,
+          adaptiveJitter: _settings.adaptiveJitter,
         );
       }
     }
@@ -977,19 +900,13 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
 
   Future<void> _onBufferPresetChanged(double ms) async {
     setState(() {
-      _targetBufferMs = ms;
+      _settings.targetBufferMs = ms;
       _streamError = null;
     });
     _persistSettings();
     if (!_isReceiverRunning) return;
     try {
-      if (_isAndroid) {
-        await androidService.invokeMethod<void>('setTargetBufferMs', {
-          'targetBufferMs': ms,
-        });
-      } else {
-        setTargetBufferMs(targetBufferMs: ms);
-      }
+      setTargetBufferMs(targetBufferMs: ms);
     } catch (error) {
       _reportStreamError('更新目标缓冲失败：$error');
     }
@@ -997,19 +914,13 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
 
   Future<void> _onAdaptiveJitterChanged(bool enabled) async {
     setState(() {
-      _adaptiveJitter = enabled;
+      _settings.adaptiveJitter = enabled;
       _streamError = null;
     });
     _persistSettings();
     if (!_isReceiverRunning) return;
     try {
-      if (_isAndroid) {
-        await androidService.invokeMethod<void>('setAdaptiveJitter', {
-          'enabled': enabled,
-        });
-      } else {
-        setAdaptiveJitter(enabled: enabled);
-      }
+      setAdaptiveJitter(enabled: enabled);
     } catch (error) {
       _reportStreamError('切换自适应抗抖动失败：$error');
     }
@@ -1058,8 +969,8 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   void _revokeTrustedPeer(FfiTrustedPeer peer) {
     try {
       final removed = revokeTrustedPeer(pubkeyB64: peer.pubkeyB64);
-      if (_preferredPeerPubkey == peer.pubkeyB64) {
-        _preferredPeerPubkey = null;
+      if (_settings.preferredPeerPubkey == peer.pubkeyB64) {
+        _settings.preferredPeerPubkey = null;
         try {
           setPreferredPeer(pubkeyB64: null);
         } catch (_) {}
@@ -1094,7 +1005,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       } finally {
         if (mounted) {
           setState(() {
-            _snapshot = getSnapshot();
+            _snapshotNotifier.value = getSnapshot();
             _cancellingPair = false;
           });
           _syncLoadingBar();
@@ -1163,8 +1074,8 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     _cancelledSenderStart = false;
     _activeUsbSerial = null;
     final name = target.name;
-    final deviceId = _captureMode == 'endpoint_loopback'
-        ? _selectedDeviceId
+    final deviceId = _settings.captureMode == 'endpoint_loopback'
+        ? _settings.selectedDeviceId
         : null;
     try {
       if (switching) await stopEngine();
@@ -1174,19 +1085,19 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           await startAudioSender(
             targetHost: host,
             port: port,
-            captureMode: _captureMode,
+            captureMode: _settings.captureMode,
             deviceId: deviceId,
-            sampleFormat: _sampleFormat,
+            sampleFormat: _settings.sampleFormat,
             expectedPeerPubkeyB64: pubkeyB64,
-            redundancyMode: _redundancyMode,
+            redundancyMode: _settings.redundancyMode,
           );
         case Usb(:final serial, :final port):
           await startUsbAudioSender(
             serial: serial,
             remotePort: port,
-            captureMode: _captureMode,
+            captureMode: _settings.captureMode,
             deviceId: deviceId,
-            sampleFormat: _sampleFormat,
+            sampleFormat: _settings.sampleFormat,
           );
           if (!_cancelledSenderStart) _activeUsbSerial = serial;
       }
@@ -1354,41 +1265,44 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
 
     if (_tabIndex == 0) {
       scrollKey = 'scroll_dashboard';
-      pageChild = DashboardView(
-        key: const ValueKey('tab_dashboard'),
-        isAndroid: _isAndroid,
-        snapshot: _snapshot,
-        localIps: _localIps,
-        latencyHistory: _latencyHistory,
-        latencyRevision: _latencyRevision,
-        levelHistory: _levelHistory,
-        levelRevision: _levelRevision,
-        receiverPortController: _receiverPort,
-        targetBufferMs: _targetBufferMs,
-        adaptiveJitterEnabled: _adaptiveJitter,
-        isReceiverRunning: _isReceiverRunning,
-        lastTarget: _lastTarget,
-        discoveryOrder: _discoveryOrder,
-        lastTrustedHosts: _lastTrustedHosts,
-        captureMode: _captureMode,
-        redundancyMode: _redundancyMode,
-        isSenderRunning: _isSenderRunning,
-        discoveredReceivers: _discoveredReceivers,
-        usbDevices: _usbDevices,
-        activeUsbSerial: _activeUsbSerial,
-        usbDeviceNames: _usbDeviceNames,
-        trustedPeers: _trustedPeers,
-        preferredPeerPubkey: _preferredPeerPubkey,
-        busy: _streamBusy,
-        busyStarting: _busyStarting,
-        cancellingPair: _cancellingPair,
-        onBufferPresetChanged: _onBufferPresetChanged,
-        onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
-        onToggleReceiver: _toggleReceiver,
-        onRevokeTrustedPeer: _revokeTrustedPeer,
-        onSelectDevice: _selectDevice,
-        onRefreshDiscovery: _refreshDiscovery,
-        onToggleSender: _handleSenderButton,
+      pageChild = ListenableBuilder(
+        listenable: _telemetry,
+        builder: (context, _) => DashboardView(
+          key: const ValueKey('tab_dashboard'),
+          isAndroid: _isAndroid,
+          snapshot: _snapshot,
+          localIps: _localIps,
+          latencyHistory: _latencyHistory,
+          latencyRevision: _latencyRevision,
+          levelHistory: _levelHistory,
+          levelRevision: _levelRevision,
+          receiverPortController: _settings.receiverPort,
+          targetBufferMs: _settings.targetBufferMs,
+          adaptiveJitterEnabled: _settings.adaptiveJitter,
+          isReceiverRunning: _isReceiverRunning,
+          lastTarget: _lastTarget,
+          discoveryOrder: _discoveryOrder,
+          lastTrustedHosts: _lastTrustedHosts,
+          captureMode: _settings.captureMode,
+          redundancyMode: _settings.redundancyMode,
+          isSenderRunning: _isSenderRunning,
+          discoveredReceivers: _discoveredReceivers,
+          usbDevices: _usbDevices,
+          activeUsbSerial: _activeUsbSerial,
+          usbDeviceNames: _usbDeviceNames,
+          trustedPeers: _trustedPeers,
+          preferredPeerPubkey: _settings.preferredPeerPubkey,
+          busy: _streamBusy,
+          busyStarting: _busyStarting,
+          cancellingPair: _cancellingPair,
+          onBufferPresetChanged: _onBufferPresetChanged,
+          onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
+          onToggleReceiver: _toggleReceiver,
+          onRevokeTrustedPeer: _revokeTrustedPeer,
+          onSelectDevice: _selectDevice,
+          onRefreshDiscovery: _refreshDiscovery,
+          onToggleSender: _handleSenderButton,
+        ),
       );
     } else if (_settingsSubPage == SettingsSubPage.appearance) {
       scrollKey = 'scroll_settings_appearance';
@@ -1402,101 +1316,107 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       );
     } else if (_settingsSubPage == SettingsSubPage.diagnostics) {
       scrollKey = 'scroll_settings_diagnostics';
-      pageChild = DiagnosticsView(
-        key: const ValueKey('sub_diagnostics'),
-        snapshot: _snapshot,
-        instanceId: _instanceId,
-        jniId: _jniId,
-        localIps: _localIps,
-        networkError: _networkError,
-        probeTryExclusive: _probeTryExclusive,
-        audioProbeBusy: _audioProbeBusy,
-        audioProbeError: _audioProbeError,
-        udpPortController: _udpPort,
-        udpMessage: _udpMessage,
-        onRefreshNetwork: _loadNetworkDetails,
-        onProbeTryExclusiveChanged: (v) =>
-            setState(() => _probeTryExclusive = v),
-        onRunAudioProbe: _runAudioProbe,
-        onStartUdpProbe: _startUdpProbe,
-        onStopUdpProbe: _stopUdpProbe,
+      pageChild = ListenableBuilder(
+        listenable: _snapshotNotifier,
+        builder: (context, _) => DiagnosticsView(
+          key: const ValueKey('sub_diagnostics'),
+          snapshot: _snapshot,
+          instanceId: _instanceId,
+          localIps: _localIps,
+          networkError: _networkError,
+          probeTryExclusive: _probeTryExclusive,
+          audioProbeBusy: _audioProbeBusy,
+          audioProbeError: _audioProbeError,
+          udpPortController: _udpPort,
+          udpMessage: _udpMessage,
+          onRefreshNetwork: _loadNetworkDetails,
+          onProbeTryExclusiveChanged: (v) =>
+              setState(() => _probeTryExclusive = v),
+          onRunAudioProbe: _runAudioProbe,
+          onStartUdpProbe: _startUdpProbe,
+          onStopUdpProbe: _stopUdpProbe,
+        ),
       );
     } else {
       scrollKey = 'scroll_settings_root';
-      pageChild = SettingsView(
-        key: const ValueKey('tab_settings'),
-        isAndroid: _isAndroid,
-        snapshot: _snapshot,
-        localIps: _localIps,
-        busy: _streamBusy,
-        isReceiverRunning: _isReceiverRunning,
-        isSenderRunning: _isSenderRunning,
-        autoConnectTrusted: _autoConnectTrusted,
-        autoStartReceiverOnLaunch: _autoStartReceiverOnLaunch,
-        autoReconnect: _autoReconnect,
-        muteLocalOnStream: _muteLocalOnStream,
-        closeToTray: _closeToTray,
-        launchAtStartup: _launchAtStartup,
-        pauseOnNoisy: _pauseOnNoisy,
-        multiDevicePolicy: _multiDevicePolicy,
-        preferredPeerPubkey: _preferredPeerPubkey,
-        deviceNameController: _deviceNameController,
-        trustedPeers: _trustedPeers,
-        discoveredReceivers: _discoveredReceivers,
-        receiverPortController: _receiverPort,
-        targetBufferMs: _targetBufferMs,
-        adaptiveJitterEnabled: _adaptiveJitter,
-        receiverTryExclusive: _receiverTryExclusive,
-        captureMode: _captureMode,
-        sampleFormat: _sampleFormat,
-        redundancyMode: _redundancyMode,
-        endpoints: _endpoints,
-        selectedDeviceId: _selectedDeviceId,
-        loadingEndpoints: _loadingEndpoints,
-        appearanceSummary: widget.appearance.summaryLabel,
-        onAutoConnectTrustedChanged: _onAutoConnectTrustedChanged,
-        onAutoStartReceiverOnLaunchChanged: _onAutoStartReceiverOnLaunchChanged,
-        onAutoReconnectChanged: _onAutoReconnectChanged,
-        onMuteLocalOnStreamChanged: _onMuteLocalOnStreamChanged,
-        onCloseToTrayChanged: _onCloseToTrayChanged,
-        onLaunchAtStartupChanged: _onLaunchAtStartupChanged,
-        onPauseOnNoisyChanged: _onPauseOnNoisyChanged,
-        onMultiDevicePolicyChanged: _onMultiDevicePolicyChanged,
-        onSaveDeviceName: _onSaveDeviceName,
-        onTogglePreferredPeer: _onTogglePreferredPeer,
-        onRevokeTrustedPeer: _revokeTrustedPeer,
-        onReceiverPortChanged: _onReceiverPortChanged,
-        onBufferPresetChanged: _onBufferPresetChanged,
-        onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
-        onTryExclusiveChanged: (v) {
-          setState(() => _receiverTryExclusive = v);
-          _persistSettings();
-        },
-        onRefreshIps: _loadNetworkDetails,
-        onCaptureModeChanged: (mode) {
-          setState(() => _captureMode = mode);
-          _persistSettings();
-          if (mode == 'endpoint_loopback' && _endpoints.isEmpty) {
-            unawaited(_loadRenderEndpoints());
-          }
-        },
-        onDeviceChanged: (id) {
-          setState(() => _selectedDeviceId = id);
-          _persistSettings();
-        },
-        onRefreshEndpoints: _loadRenderEndpoints,
-        onSampleFormatChanged: (fmt) {
-          setState(() => _sampleFormat = fmt);
-          _persistSettings();
-        },
-        onRedundancyModeChanged: (mode) {
-          setState(() => _redundancyMode = mode);
-          _persistSettings();
-        },
-        onOpenAppearance: () =>
-            _openSettings(subPage: SettingsSubPage.appearance),
-        onOpenDiagnostics: () =>
-            _openSettings(subPage: SettingsSubPage.diagnostics),
+      pageChild = ListenableBuilder(
+        listenable: _snapshotNotifier,
+        builder: (context, _) => SettingsView(
+          key: const ValueKey('tab_settings'),
+          isAndroid: _isAndroid,
+          snapshot: _snapshot,
+          localIps: _localIps,
+          busy: _streamBusy,
+          isReceiverRunning: _isReceiverRunning,
+          isSenderRunning: _isSenderRunning,
+          autoConnectTrusted: _settings.autoConnectTrusted,
+          autoStartReceiverOnLaunch: _settings.autoStartReceiverOnLaunch,
+          autoReconnect: _settings.autoReconnect,
+          muteLocalOnStream: _settings.muteLocalOnStream,
+          closeToTray: _settings.closeToTray,
+          launchAtStartup: _settings.launchAtStartup,
+          pauseOnNoisy: _settings.pauseOnNoisy,
+          multiDevicePolicy: _settings.multiDevicePolicy,
+          preferredPeerPubkey: _settings.preferredPeerPubkey,
+          deviceNameController: _settings.deviceNameController,
+          trustedPeers: _trustedPeers,
+          discoveredReceivers: _discoveredReceivers,
+          receiverPortController: _settings.receiverPort,
+          targetBufferMs: _settings.targetBufferMs,
+          adaptiveJitterEnabled: _settings.adaptiveJitter,
+          receiverTryExclusive: _settings.receiverTryExclusive,
+          captureMode: _settings.captureMode,
+          sampleFormat: _settings.sampleFormat,
+          redundancyMode: _settings.redundancyMode,
+          endpoints: _endpoints,
+          selectedDeviceId: _settings.selectedDeviceId,
+          loadingEndpoints: _loadingEndpoints,
+          appearanceSummary: widget.appearance.summaryLabel,
+          onAutoConnectTrustedChanged: _onAutoConnectTrustedChanged,
+          onAutoStartReceiverOnLaunchChanged:
+              _onAutoStartReceiverOnLaunchChanged,
+          onAutoReconnectChanged: _onAutoReconnectChanged,
+          onMuteLocalOnStreamChanged: _onMuteLocalOnStreamChanged,
+          onCloseToTrayChanged: _onCloseToTrayChanged,
+          onLaunchAtStartupChanged: _onLaunchAtStartupChanged,
+          onPauseOnNoisyChanged: _onPauseOnNoisyChanged,
+          onMultiDevicePolicyChanged: _onMultiDevicePolicyChanged,
+          onSaveDeviceName: _onSaveDeviceName,
+          onTogglePreferredPeer: _onTogglePreferredPeer,
+          onRevokeTrustedPeer: _revokeTrustedPeer,
+          onReceiverPortChanged: _onReceiverPortChanged,
+          onBufferPresetChanged: _onBufferPresetChanged,
+          onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
+          onTryExclusiveChanged: (v) {
+            setState(() => _settings.receiverTryExclusive = v);
+            _persistSettings();
+          },
+          onRefreshIps: _loadNetworkDetails,
+          onCaptureModeChanged: (mode) {
+            setState(() => _settings.captureMode = mode);
+            _persistSettings();
+            if (mode == 'endpoint_loopback' && _endpoints.isEmpty) {
+              unawaited(_loadRenderEndpoints());
+            }
+          },
+          onDeviceChanged: (id) {
+            setState(() => _settings.selectedDeviceId = id);
+            _persistSettings();
+          },
+          onRefreshEndpoints: _loadRenderEndpoints,
+          onSampleFormatChanged: (fmt) {
+            setState(() => _settings.sampleFormat = fmt);
+            _persistSettings();
+          },
+          onRedundancyModeChanged: (mode) {
+            setState(() => _settings.redundancyMode = mode);
+            _persistSettings();
+          },
+          onOpenAppearance: () =>
+              _openSettings(subPage: SettingsSubPage.appearance),
+          onOpenDiagnostics: () =>
+              _openSettings(subPage: SettingsSubPage.diagnostics),
+        ),
       );
     }
 
@@ -1686,13 +1606,22 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       ),
     );
 
-    final noticeOverlay = _buildDashboardNoticeOverlay(context);
-    final Widget scaffoldWithNotices = noticeOverlay == null
-        ? scaffold
-        : Stack(
-            fit: StackFit.expand,
-            children: [scaffold, noticeOverlay],
-          );
+    // The notice overlay reads the live snapshot (lastError, reconnecting), so
+    // only this decision re-runs on telemetry ticks; `scaffold` is passed
+    // through as a stable child and is not rebuilt.
+    final Widget scaffoldWithNotices = ListenableBuilder(
+      listenable: _snapshotNotifier,
+      child: scaffold,
+      builder: (context, scaffold) {
+        final noticeOverlay = _buildDashboardNoticeOverlay(context);
+        return noticeOverlay == null
+            ? scaffold!
+            : Stack(
+                fit: StackFit.expand,
+                children: [scaffold!, noticeOverlay],
+              );
+      },
+    );
 
     final Widget shell = isMobile
         ? scaffoldWithNotices

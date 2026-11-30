@@ -144,7 +144,8 @@ impl AudioFormat {
     }
 
     pub const fn payload_bytes(self) -> usize {
-        self.bytes_per_frame().saturating_mul(self.frames_per_packet as usize)
+        self.bytes_per_frame()
+            .saturating_mul(self.frames_per_packet as usize)
     }
 
     /// Returns 0 if the format cannot fit the minimum 32 frames in one packet.
@@ -352,7 +353,9 @@ mod tests {
                 sas_code: Some("123-456".into()),
                 reason: None,
             },
-            ControlMessage::Retry { reason: "connection state changed".into() },
+            ControlMessage::Retry {
+                reason: "connection state changed".into(),
+            },
             ControlMessage::FormatAck {
                 accepted: true,
                 format_gen: 1,
@@ -409,11 +412,15 @@ mod tests {
     fn tcp_framing_rejects_oversized_and_truncated_messages() {
         let oversized = ((MAX_CONTROL_JSON_LEN + 1) as u32).to_le_bytes();
         assert_eq!(
-            read_control_message(&mut oversized.as_slice()).unwrap_err().kind(),
+            read_control_message(&mut oversized.as_slice())
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::InvalidData
         );
         assert_eq!(
-            read_control_message(&mut &b"\x05\x00\x00\x00{}"[..]).unwrap_err().kind(),
+            read_control_message(&mut &b"\x05\x00\x00\x00{}"[..])
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::UnexpectedEof
         );
         let mut wire = Vec::new();
@@ -427,7 +434,9 @@ mod tests {
             media_transport: MediaTransport::Udp,
         };
         assert_eq!(
-            write_control_message(&mut wire, &oversized).unwrap_err().kind(),
+            write_control_message(&mut wire, &oversized)
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::InvalidInput
         );
         assert!(wire.is_empty());
@@ -437,32 +446,54 @@ mod tests {
     fn legacy_format_messages_default_to_udp() {
         let offer = r#"{"FormatNegotiate":{"format":{"sample_rate":48000,"channels":2,"sample_format":"S16","frames_per_packet":120},"mtu":1360,"format_gen":1}}"#;
         let ack = r#"{"FormatAck":{"accepted":true,"format_gen":1,"udp_port":4242,"device_sample_rate":48000,"device_burst_frames":192,"reason":null}}"#;
-        assert!(matches!(serde_json::from_str(offer).unwrap(), ControlMessage::FormatNegotiate {
-            media_transport: MediaTransport::Udp, ..
-        }));
-        assert!(matches!(serde_json::from_str(ack).unwrap(), ControlMessage::FormatAck {
-            media_transport: MediaTransport::Udp, ..
-        }));
+        assert!(matches!(
+            serde_json::from_str(offer).unwrap(),
+            ControlMessage::FormatNegotiate {
+                media_transport: MediaTransport::Udp,
+                ..
+            }
+        ));
+        assert!(matches!(
+            serde_json::from_str(ack).unwrap(),
+            ControlMessage::FormatAck {
+                media_transport: MediaTransport::Udp,
+                ..
+            }
+        ));
     }
 
     #[test]
     fn multiplexed_tcp_prefix_checks_both_frame_bounds() {
         for len in [0, MAX_TCP_MEDIA_FRAME_LEN] {
-            assert_eq!(decode_tcp_frame_header(encode_tcp_media_prefix(len).unwrap()).unwrap(),
-                TcpFrameHeader::Media(len));
+            assert_eq!(
+                decode_tcp_frame_header(encode_tcp_media_prefix(len).unwrap()).unwrap(),
+                TcpFrameHeader::Media(len)
+            );
         }
         assert!(encode_tcp_media_prefix(MAX_TCP_MEDIA_FRAME_LEN + 1).is_err());
-        assert!(decode_tcp_frame_header((TCP_MEDIA_FRAME_FLAG | (MAX_TCP_MEDIA_FRAME_LEN + 1) as u32).to_le_bytes()).is_err());
-        assert_eq!(decode_tcp_frame_header((MAX_CONTROL_JSON_LEN as u32).to_le_bytes()).unwrap(),
-            TcpFrameHeader::Control(MAX_CONTROL_JSON_LEN));
-        assert!(decode_tcp_frame_header(((MAX_CONTROL_JSON_LEN + 1) as u32).to_le_bytes()).is_err());
+        assert!(decode_tcp_frame_header(
+            (TCP_MEDIA_FRAME_FLAG | (MAX_TCP_MEDIA_FRAME_LEN + 1) as u32).to_le_bytes()
+        )
+        .is_err());
+        assert_eq!(
+            decode_tcp_frame_header((MAX_CONTROL_JSON_LEN as u32).to_le_bytes()).unwrap(),
+            TcpFrameHeader::Control(MAX_CONTROL_JSON_LEN)
+        );
+        assert!(
+            decode_tcp_frame_header(((MAX_CONTROL_JSON_LEN + 1) as u32).to_le_bytes()).is_err()
+        );
     }
 
     #[test]
     fn packet_recommendations_respect_mtu_and_minimum() {
         for sample_rate in [44_100, 48_000, 96_000] {
-            for sample_format in [SampleFormat::S24Packed, SampleFormat::F32, SampleFormat::S16] {
-                let frames = AudioFormat::recommended_frames_per_packet(sample_rate, 2, sample_format);
+            for sample_format in [
+                SampleFormat::S24Packed,
+                SampleFormat::F32,
+                SampleFormat::S16,
+            ] {
+                let frames =
+                    AudioFormat::recommended_frames_per_packet(sample_rate, 2, sample_format);
                 let format = AudioFormat {
                     sample_rate,
                     channels: 2,
@@ -476,7 +507,13 @@ mod tests {
                 }
             }
         }
-        assert_eq!(AudioFormat::recommended_frames_per_packet(1_000, 2, SampleFormat::F32), 32);
-        assert_eq!(AudioFormat::recommended_frames_per_packet(48_000, 11, SampleFormat::F32), 0);
+        assert_eq!(
+            AudioFormat::recommended_frames_per_packet(1_000, 2, SampleFormat::F32),
+            32
+        );
+        assert_eq!(
+            AudioFormat::recommended_frames_per_packet(48_000, 11, SampleFormat::F32),
+            0
+        );
     }
 }

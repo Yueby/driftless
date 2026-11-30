@@ -460,8 +460,7 @@ fn start_udp_responder(
                         let _ = socket.send_to(&packet, src);
                     }
                 });
-                if announce.resend.swap(false, Ordering::AcqRel)
-                    || Instant::now() >= next_announce
+                if announce.resend.swap(false, Ordering::AcqRel) || Instant::now() >= next_announce
                 {
                     let packet = announce.packet.lock().unwrap().clone();
                     broadcast_packet(&socket, target, &packet);
@@ -789,7 +788,10 @@ mod tests {
             let started = Instant::now();
             let mut packet = [0; MAX_PACKET_SIZE];
             loop {
-                assert!(started.elapsed() < Duration::from_secs(1), "no announce for {expect}");
+                assert!(
+                    started.elapsed() < Duration::from_secs(1),
+                    "no announce for {expect}"
+                );
                 if let Ok((len, _)) = passive.recv_from(&mut packet) {
                     if let Ok(DiscoveryMessage::Announce { name, .. }) =
                         serde_json::from_slice(&packet[..len])
@@ -824,13 +826,22 @@ mod tests {
         };
         let target = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 19480);
         let receivers = Receivers::default();
-        receivers.write().unwrap().insert(record.pubkey_b64.clone(), DiscoveredEntry {
-            mdns: Some(record.clone()),
-            udp: Some((Instant::now(), record.clone())),
-        });
+        receivers.write().unwrap().insert(
+            record.pubkey_b64.clone(),
+            DiscoveredEntry {
+                mdns: Some(record.clone()),
+                udp: Some((Instant::now(), record.clone())),
+            },
+        );
         handle_discovery_message(
-            DiscoveryMessage::Bye { v: 1, pk: record.pubkey_b64.clone() }, target.into(), "local-pk",
-            target, &receivers,
+            DiscoveryMessage::Bye {
+                v: 1,
+                pk: record.pubkey_b64.clone(),
+            },
+            target.into(),
+            "local-pk",
+            target,
+            &receivers,
         );
         let entries = receivers.read().unwrap();
         let entry = &entries[&record.pubkey_b64];

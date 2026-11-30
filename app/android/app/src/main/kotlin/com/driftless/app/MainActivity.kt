@@ -51,7 +51,6 @@ class MainActivity : FlutterActivity() {
         serviceChannel?.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
-                    "getNativeInstanceId" -> result.success(NativeBridge.nativeGetInstanceId())
                     "startProbeService" -> {
                         val port = call.argument<Int>("port")
                         if (port == null || port !in 1..65535) {
@@ -79,24 +78,6 @@ class MainActivity : FlutterActivity() {
                                 .putExtra(DriftlessAudioService.EXTRA_TRY_EXCLUSIVE, tryExclusive)
                                 .putExtra(DriftlessAudioService.EXTRA_ADAPTIVE_JITTER, adaptiveJitter))
                             askForNotifications()
-                            result.success(null)
-                        }
-                    }
-                    "setTargetBufferMs" -> {
-                        val targetBufferMs = call.argument<Number>("targetBufferMs")?.toDouble()
-                        if (targetBufferMs == null || !targetBufferMs.isFinite() || targetBufferMs <= 0.0) {
-                            result.error("INVALID_BUFFER", "请输入大于 0 毫秒的目标缓冲。", null)
-                        } else {
-                            NativeBridge.nativeSetTargetBufferMs(targetBufferMs)
-                            result.success(null)
-                        }
-                    }
-                    "setAdaptiveJitter" -> {
-                        val enabled = call.argument<Boolean>("enabled")
-                        if (enabled == null) {
-                            result.error("INVALID_ADAPTIVE_JITTER", "请选择开启或关闭自适应抗抖动。", null)
-                        } else {
-                            NativeBridge.nativeSetAdaptiveJitter(enabled)
                             result.success(null)
                         }
                     }

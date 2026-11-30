@@ -11,10 +11,11 @@ mod usb;
 pub use discovery::DiscoveredReceiver;
 pub use driftless_core::protocol::{MediaTransport, SampleFormat};
 pub use pairing::{
-    AwaitingPairNotice, PairedPeerNotice, PendingPairNotice, PAIR_CONFIRM_TIMEOUT, PAIR_REJECT_COOLDOWN,
+    AwaitingPairNotice, PairedPeerNotice, PendingPairNotice, PAIR_CONFIRM_TIMEOUT,
+    PAIR_REJECT_COOLDOWN,
 };
-pub use sender::is_sender_connect_failure;
 pub use receiver::ReceiverConfig;
+pub use sender::is_sender_connect_failure;
 pub use sender::{RedundancyMode, SenderCaptureMode, SenderConfig};
 pub use settings::{AppSettings, MultiDevicePolicy};
 pub use trust::TrustedPeer;
@@ -317,7 +318,10 @@ impl Engine {
                 AtomicU64::new((seed & i64::MAX as u64) | 1)
             });
             let instance_id = ids.fetch_add(1, Ordering::Relaxed);
-            Arc::new(Self::with_trust(instance_id, TrustStore::load_default_desktop()))
+            Arc::new(Self::with_trust(
+                instance_id,
+                TrustStore::load_default_desktop(),
+            ))
         })
     }
 
@@ -438,7 +442,9 @@ impl Engine {
         store.save(next)?;
         #[cfg(target_os = "windows")]
         if let Some(previous) = previous {
-            if let Err(error) = driftless_platform_win::set_launch_at_startup(store.settings.launch_at_startup) {
+            if let Err(error) =
+                driftless_platform_win::set_launch_at_startup(store.settings.launch_at_startup)
+            {
                 store.save(previous).map_err(|rollback| {
                     io::Error::other(format!("{error}; restoring settings failed: {rollback}"))
                 })?;
@@ -466,28 +472,39 @@ impl Engine {
             tray.set_close_to_tray(settings.close_to_tray);
         }
         let policy = settings.multi_device_policy;
-        self.multi_device_policy.store(policy.to_u8(), Ordering::Release);
+        self.multi_device_policy
+            .store(policy.to_u8(), Ordering::Release);
         status.snapshot.multi_device_policy = policy.as_str().into();
         if apply_adaptive {
-            self.jitter.adaptive.store(settings.adaptive_jitter, Ordering::Relaxed);
+            self.jitter
+                .adaptive
+                .store(settings.adaptive_jitter, Ordering::Relaxed);
             status.snapshot.adaptive_jitter_enabled = settings.adaptive_jitter;
         }
     }
 
     pub fn respond_pairing_request(&self, seq: u64, accept: bool) -> bool {
-        self.status.write().unwrap().pair_confirmation.respond(seq, accept)
+        self.status
+            .write()
+            .unwrap()
+            .pair_confirmation
+            .respond(seq, accept)
     }
 
     pub fn trusted_peers(&self) -> Vec<TrustedPeer> {
         // Online peers advertise their current name; show it without persisting unauthenticated
         // announcements. The stored name is refreshed at the next authenticated handshake.
-        let online = self.browser.lock().unwrap().as_ref().map_or_else(Vec::new, MdnsBrowser::list);
+        let online = self
+            .browser
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or_else(Vec::new, MdnsBrowser::list);
         let mut peers = self.trust.lock().unwrap().trusted_peers();
         for peer in &mut peers {
-            if let Some(live) = online
-                .iter()
-                .find(|receiver| receiver.pubkey_b64 == peer.pubkey_b64 && !receiver.name.trim().is_empty())
-            {
+            if let Some(live) = online.iter().find(|receiver| {
+                receiver.pubkey_b64 == peer.pubkey_b64 && !receiver.name.trim().is_empty()
+            }) {
                 peer.name.clone_from(&live.name);
             }
         }
@@ -552,7 +569,11 @@ impl Engine {
     }
 
     pub fn discovered_receivers(&self) -> Vec<DiscoveredReceiver> {
-        let mut receivers = self.browser.lock().unwrap().as_ref()
+        let mut receivers = self
+            .browser
+            .lock()
+            .unwrap()
+            .as_ref()
             .map_or_else(Vec::new, MdnsBrowser::list);
         let trust = self.trust.lock().unwrap();
         for receiver in &mut receivers {
@@ -568,11 +589,17 @@ impl Engine {
             let settings = self.settings.lock().unwrap();
             let mut status = self.status.write().unwrap();
             if status.tray.is_none() {
-                status.tray = Some(WinTrayHandle::start(tray_tooltip(status.snapshot.state), |action| {
-                    if matches!(action, WinTrayAction::StopStreaming | WinTrayAction::QuitApp) {
-                        let _ = Engine::global().stop();
-                    }
-                }).map_err(|error| error.to_string())?);
+                status.tray = Some(
+                    WinTrayHandle::start(tray_tooltip(status.snapshot.state), |action| {
+                        if matches!(
+                            action,
+                            WinTrayAction::StopStreaming | WinTrayAction::QuitApp
+                        ) {
+                            let _ = Engine::global().stop();
+                        }
+                    })
+                    .map_err(|error| error.to_string())?,
+                );
             }
             if let Some(tray) = &status.tray {
                 tray.set_close_to_tray(settings.settings.close_to_tray);
@@ -600,14 +627,19 @@ impl Engine {
         let (ready, stop_flag) = {
             let mut worker = self.worker.lock().unwrap();
             Self::prepare_start(&mut worker)?;
-            self.status.write().unwrap().reset(EngineState::Idle, "Idle");
-            let (sender, ready) = sender::start(config, Arc::clone(&self.status), Arc::clone(&self.trust))
-                .inspect_err(|error| self.status.write().unwrap().socket_error(error))?;
+            self.status
+                .write()
+                .unwrap()
+                .reset(EngineState::Idle, "Idle");
+            let (sender, ready) =
+                sender::start(config, Arc::clone(&self.status), Arc::clone(&self.trust))
+                    .inspect_err(|error| self.status.write().unwrap().socket_error(error))?;
             let stop_flag = Arc::clone(sender.stop_flag());
             *worker = Some(EngineWorker::Sender(sender));
             (ready, stop_flag)
         };
-        let result = ready.recv()
+        let result = ready
+            .recv()
             .unwrap_or_else(|_| Err(io::Error::other("sender worker exited during startup")));
         if result.is_err() {
             let mut worker = self.worker.lock().unwrap();
@@ -628,11 +660,15 @@ impl Engine {
         self.playback_muted.store(false, Ordering::Relaxed);
         self.set_adaptive_jitter(config.adaptive_jitter);
         let (receiver, bind_addr) = receiver::start(
-            config, Arc::clone(&target), Arc::clone(&self.status), Arc::clone(&self.trust),
-            Arc::clone(&self.jitter), Arc::clone(&self.multi_device_policy),
+            config,
+            Arc::clone(&target),
+            Arc::clone(&self.status),
+            Arc::clone(&self.trust),
+            Arc::clone(&self.jitter),
+            Arc::clone(&self.multi_device_policy),
             Arc::clone(&self.playback_muted),
         )
-                .inspect_err(|error| self.status.write().unwrap().socket_error(error))?;
+        .inspect_err(|error| self.status.write().unwrap().socket_error(error))?;
         *worker = Some(EngineWorker::Receiver(receiver, target));
         Ok(bind_addr)
     }
@@ -647,11 +683,19 @@ impl Engine {
                 return Ok(());
             }
         }
-        Err(io::Error::new(io::ErrorKind::NotConnected, "audio receiver is not running"))
+        Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "audio receiver is not running",
+        ))
     }
 
     pub fn list_usb_devices(&self) -> Vec<UsbDevice> {
-        usb::list_usb_devices()
+        let mut devices = usb::list_usb_devices();
+        let trust = self.trust.lock().unwrap();
+        for device in &mut devices {
+            device.known_name = trust.usb_name(&device.serial).map(str::to_owned);
+        }
+        devices
     }
 
     pub fn list_render_endpoints(&self) -> Result<Vec<AudioEndpointSummary>, String> {
@@ -659,13 +703,18 @@ impl Engine {
         {
             driftless_platform_win::enumerate_render_endpoints()
                 .map_err(|error| error.to_string())
-                .map(|endpoints| endpoints.into_iter().map(|endpoint| AudioEndpointSummary {
-                    device_id: endpoint.device_id,
-                    name: endpoint.name,
-                    is_default: endpoint.is_default,
-                    sample_rate: endpoint.sample_rate,
-                    channels: endpoint.channels,
-                }).collect())
+                .map(|endpoints| {
+                    endpoints
+                        .into_iter()
+                        .map(|endpoint| AudioEndpointSummary {
+                            device_id: endpoint.device_id,
+                            name: endpoint.name,
+                            is_default: endpoint.is_default,
+                            sample_rate: endpoint.sample_rate,
+                            channels: endpoint.channels,
+                        })
+                        .collect()
+                })
         }
         #[cfg(not(target_os = "windows"))]
         Ok(Vec::new())
@@ -724,7 +773,10 @@ impl Engine {
         if let Some(EngineWorker::Receiver(thread, _)) = worker.as_ref() {
             if !thread.is_finished() {
                 let mut status = self.status.write().unwrap();
-                if matches!(status.snapshot.state, EngineState::ReceivingWaiting | EngineState::ReceivingStreaming) {
+                if matches!(
+                    status.snapshot.state,
+                    EngineState::ReceivingWaiting | EngineState::ReceivingStreaming
+                ) {
                     self.playback_muted.store(muted, Ordering::Relaxed);
                     status.snapshot.playback_muted = muted;
                 }
@@ -799,10 +851,14 @@ mod streaming_tests {
 
         let receiver = Engine::new(1);
         let dir = TempDir(std::env::temp_dir().join(format!(
-            "driftless-settings-{}-{}", std::process::id(), receiver.snapshot().local_fingerprint,
+            "driftless-settings-{}-{}",
+            std::process::id(),
+            receiver.snapshot().local_fingerprint,
         )));
         assert!(receiver.trust.lock().unwrap().storage_dir().is_none());
-        receiver.configure_storage(dir.0.clone(), Some("Platform model".into())).unwrap();
+        receiver
+            .configure_storage(dir.0.clone(), Some("Platform model".into()))
+            .unwrap();
         assert_eq!(receiver.settings(), AppSettings::default());
         let mut next = AppSettings {
             receiver_port: 19500,
@@ -813,7 +869,9 @@ mod streaming_tests {
         };
         receiver.save_settings(next.clone()).unwrap();
         receiver.set_device_name("Living room".into()).unwrap();
-        receiver.set_multi_device_policy(MultiDevicePolicy::PreemptTrusted).unwrap();
+        receiver
+            .set_multi_device_policy(MultiDevicePolicy::PreemptTrusted)
+            .unwrap();
         next.device_name = "Living room".into();
         next.multi_device_policy = MultiDevicePolicy::PreemptTrusted;
         assert_eq!(receiver.settings(), next);
@@ -823,18 +881,33 @@ mod streaming_tests {
         let receiver_key = receiver.trust.lock().unwrap().local_pubkey_b64();
 
         for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            let bad = AppSettings { target_buffer_ms: invalid, ..next.clone() };
-            assert_eq!(receiver.save_settings(bad).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+            let bad = AppSettings {
+                target_buffer_ms: invalid,
+                ..next.clone()
+            };
+            assert_eq!(
+                receiver.save_settings(bad).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
         }
-        let bad = AppSettings { receiver_port: 0, ..next.clone() };
-        assert_eq!(receiver.save_settings(bad).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        let bad = AppSettings {
+            receiver_port: 0,
+            ..next.clone()
+        };
+        assert_eq!(
+            receiver.save_settings(bad).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
         assert_eq!(receiver.settings(), next);
 
         let sender = Engine::with_trust(2, TrustStore::new_in_memory("PC"));
         let address = start_headless(&receiver, 48_000, false);
         start_and_confirm(
-            &receiver, &sender, test_tone(address, Some(receiver_key.clone()), RedundancyMode::Off),
-        ).unwrap();
+            &receiver,
+            &sender,
+            test_tone(address, Some(receiver_key.clone()), RedundancyMode::Off),
+        )
+        .unwrap();
         sender.stop().unwrap();
         receiver.stop().unwrap();
         let key = receiver.trusted_peers()[0].pubkey_b64.clone();
@@ -855,19 +928,36 @@ mod streaming_tests {
         drop(restarted);
 
         let reopened = Engine::new(4);
-        reopened.configure_storage(dir.0.clone(), Some("New platform model".into())).unwrap();
+        reopened
+            .configure_storage(dir.0.clone(), Some("New platform model".into()))
+            .unwrap();
         let actual = reopened.settings();
         assert_eq!(actual.preferred_peer_pubkey, None);
         assert_eq!(actual.theme_mode, "dark");
         assert_eq!(reopened.snapshot().local_device_name, "New platform model");
         assert!(reopened.trusted_peers().is_empty());
-        assert_eq!(reopened.trust.lock().unwrap().local_pubkey_b64(), receiver_key);
+        assert_eq!(
+            reopened.trust.lock().unwrap().local_pubkey_b64(),
+            receiver_key
+        );
 
         std::fs::write(dir.0.join("settings.json"), r#"{"receiver_port":0,"target_buffer_ms":-5.0,"device_name":"Saved name","auto_connect_on_scan":false}"#).unwrap();
-        reopened.configure_storage(dir.0.clone(), Some("New platform model".into())).unwrap();
-        assert_eq!(reopened.settings(), AppSettings { device_name: "Saved name".into(), ..AppSettings::default() });
+        reopened
+            .configure_storage(dir.0.clone(), Some("New platform model".into()))
+            .unwrap();
+        assert_eq!(
+            reopened.settings(),
+            AppSettings {
+                device_name: "Saved name".into(),
+                ..AppSettings::default()
+            }
+        );
         assert_eq!(reopened.snapshot().local_device_name, "Saved name");
-        std::fs::write(dir.0.join("settings.json"), r#"{"receiver_port":65536,"target_buffer_ms":null}"#).unwrap();
+        std::fs::write(
+            dir.0.join("settings.json"),
+            r#"{"receiver_port":65536,"target_buffer_ms":null}"#,
+        )
+        .unwrap();
         reopened.configure_storage(dir.0.clone(), None).unwrap();
         assert_eq!(reopened.settings(), AppSettings::default());
     }
@@ -898,7 +988,10 @@ mod streaming_tests {
         });
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(error.to_string(), "接收端正忙，正在接收 First PC 的音频");
-        assert_eq!(receiver.snapshot().last_paired_peer, active.last_paired_peer);
+        assert_eq!(
+            receiver.snapshot().last_paired_peer,
+            active.last_paired_peer
+        );
         assert_eq!(receiver.trusted_peers().len(), 1);
         let still_active = wait_for(&receiver, |s| s.packets_received > active.packets_received);
         assert_eq!(still_active.state, EngineState::ReceivingStreaming);
@@ -913,20 +1006,24 @@ mod streaming_tests {
         let receiver = Engine::new(1);
         let first = Engine::with_trust(2, TrustStore::new_in_memory("First PC"));
         let second = Engine::with_trust(3, TrustStore::new_in_memory("Second PC"));
-        let address = receiver.start_audio_receiver(ReceiverConfig {
-            port: 0,
-            target_buffer_ms: 24.0,
-            try_exclusive: false,
-            headless_sink_rate: Some(44_100),
-            adaptive_jitter: false,
-            allow_unencrypted: true,
-            enable_mdns: false,
-            pair_confirm_timeout: PAIR_CONFIRM_TIMEOUT,
-            pair_reject_cooldown: PAIR_REJECT_COOLDOWN,
-        }).unwrap();
+        let address = receiver
+            .start_audio_receiver(ReceiverConfig {
+                port: 0,
+                target_buffer_ms: 24.0,
+                try_exclusive: false,
+                headless_sink_rate: Some(44_100),
+                adaptive_jitter: false,
+                allow_unencrypted: true,
+                enable_mdns: false,
+                pair_confirm_timeout: PAIR_CONFIRM_TIMEOUT,
+                pair_reject_cooldown: PAIR_REJECT_COOLDOWN,
+            })
+            .unwrap();
         let tone = || test_tone(address, None, RedundancyMode::Off);
         start_and_confirm(&receiver, &first, tone()).unwrap();
-        let active = wait_for(&receiver, |s| s.packets_received > 100 && s.rms_dbfs > -30.0);
+        let active = wait_for(&receiver, |s| {
+            s.packets_received > 100 && s.rms_dbfs > -30.0
+        });
         assert!(!receiver.snapshot().adaptive_jitter_enabled);
 
         let unpaired = Engine::new(4);
@@ -943,10 +1040,14 @@ mod streaming_tests {
         let error = second.start_audio_sender(tone()).unwrap_err();
         assert_eq!(error.to_string(), "接收端正忙，正在接收 First PC 的音频");
         assert_eq!(receiver.snapshot().peer_name.as_deref(), Some("First PC"));
-        receiver.set_multi_device_policy(MultiDevicePolicy::PreemptTrusted).unwrap();
+        receiver
+            .set_multi_device_policy(MultiDevicePolicy::PreemptTrusted)
+            .unwrap();
         second.start_audio_sender(tone()).unwrap();
         wait_for(&first, |s| s.state == EngineState::Idle);
-        let handed_over = wait_for(&receiver, |s| s.packets_received > 100 && s.rms_dbfs > -30.0);
+        let handed_over = wait_for(&receiver, |s| {
+            s.packets_received > 100 && s.rms_dbfs > -30.0
+        });
         assert_encrypted(&second, &receiver);
         assert_eq!(handed_over.peer_name.as_deref(), Some("Second PC"));
         assert_ne!(handed_over.peer_addr, active.peer_addr);
@@ -1036,7 +1137,9 @@ mod streaming_tests {
         let (_connections, second_relay) = relay_control(&listener, address);
 
         wait_for(&receiver, |s| s.packets_received > 25 && s.rms_dbfs > -30.0);
-        let resumed = wait_for(&sender, |s| s.state == EngineState::Sending && s.packets_sent > 25);
+        let resumed = wait_for(&sender, |s| {
+            s.state == EngineState::Sending && s.packets_sent > 25
+        });
         assert_eq!(resumed.reconnect_attempt, 0);
         assert!(resumed.last_error.is_none());
         assert_encrypted(&sender, &receiver);
@@ -1048,13 +1151,18 @@ mod streaming_tests {
     fn relay_control(
         listener: &TcpListener,
         target: SocketAddr,
-    ) -> (mpsc::Receiver<(TcpStream, TcpStream)>, thread::JoinHandle<()>) {
+    ) -> (
+        mpsc::Receiver<(TcpStream, TcpStream)>,
+        thread::JoinHandle<()>,
+    ) {
         let listener = listener.try_clone().unwrap();
         let (connected, connections) = mpsc::channel();
         let relay = thread::spawn(move || {
             let (client, _) = listener.accept().unwrap();
             let server = TcpStream::connect((Ipv4Addr::LOCALHOST, target.port())).unwrap();
-            connected.send((client.try_clone().unwrap(), server.try_clone().unwrap())).unwrap();
+            connected
+                .send((client.try_clone().unwrap(), server.try_clone().unwrap()))
+                .unwrap();
             thread::scope(|scope| {
                 scope.spawn(|| {
                     let _ = io::copy(&mut &client, &mut &server);
@@ -1091,7 +1199,8 @@ mod streaming_tests {
         let receiver = Engine::new(1);
         let sender = Engine::new(2);
         let other = Engine::new(3);
-        let address = start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_secs(2));
+        let address =
+            start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_secs(2));
         let tone = || test_tone(address, None, RedundancyMode::Off);
         trust_sender(&receiver, &other);
         let mut config = tone();
@@ -1107,7 +1216,9 @@ mod streaming_tests {
         });
 
         assert!(receiver.revoke_trusted_peer(&original.pubkey_b64));
-        wait_for_within(&receiver, Duration::from_millis(500), |s| s.state == EngineState::ReceivingWaiting);
+        wait_for_within(&receiver, Duration::from_millis(500), |s| {
+            s.state == EngineState::ReceivingWaiting
+        });
         wait_for_within(&sender, Duration::from_millis(500), |s| {
             assert_ne!(s.state, EngineState::Reconnecting, "{s:?}");
             s.state == EngineState::Idle
@@ -1120,7 +1231,10 @@ mod streaming_tests {
             assert!(pending.seq > original.seq);
             assert_eq!(receiver.snapshot().state, EngineState::ReceivingWaiting);
             assert!(receiver.respond_pairing_request(pending.seq, false));
-            assert_eq!(reconnect.join().unwrap().unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(
+                reconnect.join().unwrap().unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
         });
     }
 
@@ -1135,7 +1249,9 @@ mod streaming_tests {
         start_and_confirm(&receiver, &sender, config).unwrap();
 
         assert!(sender.revoke_trusted_peer(&key));
-        let idle = wait_for_within(&sender, Duration::from_millis(500), |s| s.state == EngineState::Idle);
+        let idle = wait_for_within(&sender, Duration::from_millis(500), |s| {
+            s.state == EngineState::Idle
+        });
         assert_eq!(idle.reconnect_attempt, 0);
         assert!(idle.last_error.is_none());
         wait_for(&receiver, |s| s.state == EngineState::ReceivingWaiting);
@@ -1159,7 +1275,9 @@ mod streaming_tests {
         wait_for(&sender, |s| s.state == EngineState::Reconnecting);
 
         assert!(sender.revoke_trusted_peer(&key));
-        wait_for_within(&sender, Duration::from_millis(500), |s| s.state == EngineState::Idle);
+        wait_for_within(&sender, Duration::from_millis(500), |s| {
+            s.state == EngineState::Idle
+        });
         assert!(sender.trusted_peers().is_empty());
     }
 
@@ -1173,7 +1291,9 @@ mod streaming_tests {
         let playing = wait_for(&receiver, |s| s.packets_received > 25 && s.rms_dbfs > -30.0);
         receiver.set_playback_muted(true);
         let muted = wait_for(&receiver, |s| {
-            s.playback_muted && s.peak_dbfs <= -100.0 && s.packets_received > playing.packets_received
+            s.playback_muted
+                && s.peak_dbfs <= -100.0
+                && s.packets_received > playing.packets_received
         });
         assert_eq!(muted.state, EngineState::ReceivingStreaming);
         receiver.set_playback_muted(false);
@@ -1181,7 +1301,9 @@ mod streaming_tests {
             !s.playback_muted && s.rms_dbfs > -30.0 && s.packets_received > muted.packets_received
         });
         assert_eq!(restored.state, EngineState::ReceivingStreaming);
-        receiver.stop_with_notice("Playback stopped".into()).unwrap();
+        receiver
+            .stop_with_notice("Playback stopped".into())
+            .unwrap();
         let idle = receiver.snapshot();
         assert_eq!(idle.state, EngineState::Idle);
         assert!(!idle.playback_muted);
@@ -1193,11 +1315,18 @@ mod streaming_tests {
     fn accepted_sender_becomes_trusted_and_revocation_requires_confirmation_again() {
         let receiver = Engine::with_trust(1, TrustStore::new_in_memory("Tablet"));
         let sender = Engine::with_trust(2, TrustStore::new_in_memory("PC"));
-        let address = start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_secs(2));
+        let address =
+            start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_secs(2));
         let tone = || test_tone(address, None, RedundancyMode::Off);
         let mut wrong_identity = tone();
         wrong_identity.expected_peer_pubkey_b64 = Some("different key".into());
-        assert_eq!(sender.start_audio_sender(wrong_identity).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            sender
+                .start_audio_sender(wrong_identity)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
         assert!(receiver.snapshot().pending_pair.is_none());
         assert!(receiver.trusted_peers().is_empty());
 
@@ -1257,9 +1386,11 @@ mod streaming_tests {
     fn pending_pair_expires_without_trusting_the_sender() {
         let receiver = Engine::new(1);
         let sender = Engine::new(2);
-        let address = start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_millis(500));
+        let address =
+            start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_millis(500));
         let error = thread::scope(|scope| {
-            let connect = scope.spawn(|| sender.start_audio_sender(test_tone(address, None, RedundancyMode::Off)));
+            let connect = scope
+                .spawn(|| sender.start_audio_sender(test_tone(address, None, RedundancyMode::Off)));
             let pending = wait_for_pair(&receiver);
             let error = connect.join().unwrap().unwrap_err();
             assert!(!receiver.respond_pairing_request(pending.seq, true));
@@ -1269,7 +1400,9 @@ mod streaming_tests {
         assert!(receiver.snapshot().pending_pair.is_none());
         assert!(receiver.trusted_peers().is_empty());
         assert!(sender.snapshot().awaiting_pair_confirmation.is_none());
-        let error = sender.start_audio_sender(test_tone(address, None, RedundancyMode::Off)).unwrap_err();
+        let error = sender
+            .start_audio_sender(test_tone(address, None, RedundancyMode::Off))
+            .unwrap_err();
         assert_eq!(error.to_string(), "对方稍后再试");
     }
 
@@ -1277,21 +1410,31 @@ mod streaming_tests {
     fn stopping_sender_cancels_pairing_and_clears_both_notices() {
         let receiver = Engine::new(1);
         let sender = Engine::new(2);
-        let address = start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_secs(2));
+        let address =
+            start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_secs(2));
         thread::scope(|scope| {
-            let connect = scope.spawn(|| sender.start_audio_sender(test_tone(address, None, RedundancyMode::Off)));
+            let connect = scope
+                .spawn(|| sender.start_audio_sender(test_tone(address, None, RedundancyMode::Off)));
             let pending = wait_for_pair(&receiver);
             wait_for(&sender, |s| s.awaiting_pair_confirmation.is_some());
             let stopped_at = Instant::now();
             sender.stop().unwrap();
             assert!(stopped_at.elapsed() < Duration::from_millis(200));
-            assert_eq!(connect.join().unwrap().unwrap_err().kind(), io::ErrorKind::Interrupted);
+            assert_eq!(
+                connect.join().unwrap().unwrap_err().kind(),
+                io::ErrorKind::Interrupted
+            );
             assert!(sender.snapshot().awaiting_pair_confirmation.is_none());
             wait_for(&receiver, |s| s.pending_pair.is_none());
             assert!(stopped_at.elapsed() < Duration::from_millis(300));
             assert!(!receiver.respond_pairing_request(pending.seq, true));
         });
-        start_and_confirm(&receiver, &sender, test_tone(address, None, RedundancyMode::Off)).unwrap();
+        start_and_confirm(
+            &receiver,
+            &sender,
+            test_tone(address, None, RedundancyMode::Off),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1300,7 +1443,8 @@ mod streaming_tests {
         let untrusted = Engine::new(2);
         let trusted = Engine::new(3);
         trust_sender(&receiver, &trusted);
-        let address = start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_secs(2));
+        let address =
+            start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_secs(2));
         let tone = || test_tone(address, None, RedundancyMode::Off);
         thread::scope(|scope| {
             let connect = scope.spawn(|| untrusted.start_audio_sender(tone()));
@@ -1318,32 +1462,61 @@ mod streaming_tests {
     fn reconnect_with_same_key_replaces_half_open_session_under_reject_busy() {
         use base64::{engine::general_purpose::STANDARD, Engine as _};
         use driftless_core::crypto::{NoiseHandshake, NoisePairPayload, MEDIA_KEY_LEN};
-        use driftless_core::protocol::{AudioFormat, ControlMessage, MAX_SAFE_UDP_PAYLOAD, PROTOCOL_VERSION};
+        use driftless_core::protocol::{
+            AudioFormat, ControlMessage, MAX_SAFE_UDP_PAYLOAD, PROTOCOL_VERSION,
+        };
         use std::sync::atomic::AtomicBool;
 
         let receiver = Engine::new(1);
         let sender = Engine::new(2);
         trust_sender(&receiver, &sender);
-        let address = start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_secs(2));
+        let address =
+            start_headless_with_timeout(&receiver, 0, 48_000, false, Duration::from_secs(2));
         let tone = || test_tone(address, None, RedundancyMode::Off);
         let socket = TcpStream::connect(tone().target_addr).unwrap();
         let mut old = transport::Control::new(socket, Instant::now()).unwrap();
         let stop = AtomicBool::new(false);
-        let mut handshake = NoiseHandshake::new_initiator(sender.trust.lock().unwrap().identity()).unwrap();
-        old.send(ControlMessage::Hello { version: PROTOCOL_VERSION }).unwrap();
-        old.send_noise(1, handshake.write_message(&[]).unwrap()).unwrap();
+        let mut handshake =
+            NoiseHandshake::new_initiator(sender.trust.lock().unwrap().identity()).unwrap();
+        old.send(ControlMessage::Hello {
+            version: PROTOCOL_VERSION,
+        })
+        .unwrap();
+        old.send_noise(1, handshake.write_message(&[]).unwrap())
+            .unwrap();
         let response = old.read_handshake(&stop).unwrap();
         transport::read_noise(&mut handshake, 2, response).unwrap();
-        let pair = NoisePairPayload { device_name: "Old connection".into(), media_key_b64: STANDARD.encode([7; MEDIA_KEY_LEN]) };
-        old.send_noise(3, handshake.write_message(&serde_json::to_vec(&pair).unwrap()).unwrap()).unwrap();
-        assert!(matches!(old.read_handshake(&stop).unwrap(), ControlMessage::PairResult { accepted: true, .. }));
+        let pair = NoisePairPayload {
+            device_name: "Old connection".into(),
+            media_key_b64: STANDARD.encode([7; MEDIA_KEY_LEN]),
+        };
+        old.send_noise(
+            3,
+            handshake
+                .write_message(&serde_json::to_vec(&pair).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            old.read_handshake(&stop).unwrap(),
+            ControlMessage::PairResult { accepted: true, .. }
+        ));
         old.send(ControlMessage::FormatNegotiate {
             format: AudioFormat {
-                sample_rate: 48_000, channels: 2, sample_format: SampleFormat::S24Packed, frames_per_packet: 48,
+                sample_rate: 48_000,
+                channels: 2,
+                sample_format: SampleFormat::S24Packed,
+                frames_per_packet: 48,
             },
-            mtu: MAX_SAFE_UDP_PAYLOAD as u16, format_gen: 1, media_transport: MediaTransport::Udp,
-        }).unwrap();
-        assert!(matches!(old.read_handshake(&stop).unwrap(), ControlMessage::FormatAck { accepted: true, .. }));
+            mtu: MAX_SAFE_UDP_PAYLOAD as u16,
+            format_gen: 1,
+            media_transport: MediaTransport::Udp,
+        })
+        .unwrap();
+        assert!(matches!(
+            old.read_handshake(&stop).unwrap(),
+            ControlMessage::FormatAck { accepted: true, .. }
+        ));
         // Keep the socket open without sending Stop, clock sync, or media.
         let active = receiver.snapshot();
         assert_eq!(active.state, EngineState::ReceivingStreaming);
@@ -1362,18 +1535,32 @@ mod streaming_tests {
         trust_sender(&receiver, &trusted);
         let cooldown = Duration::from_secs(1);
         let address = start_headless_with_pair_limits(
-            &receiver, 0, 48_000, false, Duration::from_secs(2), cooldown,
+            &receiver,
+            0,
+            48_000,
+            false,
+            Duration::from_secs(2),
+            cooldown,
         );
         let tone = || test_tone(address, None, RedundancyMode::Off);
         let pending = thread::scope(|scope| {
             let connect = scope.spawn(|| untrusted.start_audio_sender(tone()));
             let pending = wait_for_pair(&receiver);
             assert!(receiver.respond_pairing_request(pending.seq, false));
-            assert_eq!(connect.join().unwrap().unwrap_err().to_string(), "对方拒绝了配对");
+            assert_eq!(
+                connect.join().unwrap().unwrap_err().to_string(),
+                "对方拒绝了配对"
+            );
             pending
         });
         let rejected_at = Instant::now();
-        assert_eq!(untrusted.start_audio_sender(tone()).unwrap_err().to_string(), "对方稍后再试");
+        assert_eq!(
+            untrusted
+                .start_audio_sender(tone())
+                .unwrap_err()
+                .to_string(),
+            "对方稍后再试"
+        );
         assert!(receiver.snapshot().pending_pair.is_none());
         trusted.start_audio_sender(tone()).unwrap();
         assert!(rejected_at.elapsed() < cooldown);
@@ -1384,7 +1571,11 @@ mod streaming_tests {
 
         start_and_confirm(&receiver, &untrusted, tone()).unwrap();
         assert!(receiver.snapshot().last_paired_peer.unwrap().seq > 0);
-        assert!(receiver.trust.lock().unwrap().is_trusted(&pending.pubkey_b64));
+        assert!(receiver
+            .trust
+            .lock()
+            .unwrap()
+            .is_trusted(&pending.pubkey_b64));
     }
 
     #[test]
@@ -1413,11 +1604,15 @@ mod streaming_tests {
         let sender = Engine::new(2);
         let address = start_headless(&receiver, 48_000, false);
         thread::scope(|scope| {
-            let connect = scope.spawn(|| sender.start_audio_sender(test_tone(address, None, RedundancyMode::Off)));
+            let connect = scope
+                .spawn(|| sender.start_audio_sender(test_tone(address, None, RedundancyMode::Off)));
             let pending = wait_for_pair(&receiver);
             receiver.stop().unwrap();
             assert!(!receiver.respond_pairing_request(pending.seq, true));
-            assert_eq!(connect.join().unwrap().unwrap_err().to_string(), "接收端已停止配对");
+            assert_eq!(
+                connect.join().unwrap().unwrap_err().to_string(),
+                "接收端已停止配对"
+            );
         });
         assert!(receiver.snapshot().pending_pair.is_none());
         assert!(receiver.trusted_peers().is_empty());
@@ -1430,15 +1625,22 @@ mod streaming_tests {
         let sender = Engine::new(2);
         let address = start_headless(&receiver, 48_000, true);
         start_and_confirm(
-            &receiver, &sender, test_tone(address, None, RedundancyMode::Always),
-        ).unwrap();
+            &receiver,
+            &sender,
+            test_tone(address, None, RedundancyMode::Always),
+        )
+        .unwrap();
         assert_encrypted(&sender, &receiver);
         receiver.set_screen_off(true);
-        let received = wait_for(&receiver, |s| s.packets_received > 150 && s.adaptive_target_ms >= 32.0);
+        let received = wait_for(&receiver, |s| {
+            s.packets_received > 150 && s.adaptive_target_ms >= 32.0
+        });
         assert!(received.screen_off);
         assert!(received.adaptive_jitter_enabled);
         assert_eq!(received.packets_lost, 0);
-        let sent = wait_for(&sender, |s| s.packets_received > 150 && s.adaptive_target_ms >= 32.0);
+        let sent = wait_for(&sender, |s| {
+            s.packets_received > 150 && s.adaptive_target_ms >= 32.0
+        });
         assert_eq!(sent.redundancy_mode, "always");
         assert!(sent.redundancy_active);
         assert!(sent.packets_sent > sent.packets_received);
@@ -1509,38 +1711,73 @@ mod streaming_tests {
         start_headless_on(receiver, 0, sink_rate, adaptive_jitter)
     }
 
-    fn start_headless_on(receiver: &Engine, port: u16, sink_rate: u32, adaptive_jitter: bool) -> SocketAddr {
-        start_headless_with_timeout(receiver, port, sink_rate, adaptive_jitter, PAIR_CONFIRM_TIMEOUT)
+    fn start_headless_on(
+        receiver: &Engine,
+        port: u16,
+        sink_rate: u32,
+        adaptive_jitter: bool,
+    ) -> SocketAddr {
+        start_headless_with_timeout(
+            receiver,
+            port,
+            sink_rate,
+            adaptive_jitter,
+            PAIR_CONFIRM_TIMEOUT,
+        )
     }
 
     fn start_headless_with_timeout(
-        receiver: &Engine, port: u16, sink_rate: u32, adaptive_jitter: bool, pair_confirm_timeout: Duration,
+        receiver: &Engine,
+        port: u16,
+        sink_rate: u32,
+        adaptive_jitter: bool,
+        pair_confirm_timeout: Duration,
     ) -> SocketAddr {
-        start_headless_with_pair_limits(receiver, port, sink_rate, adaptive_jitter, pair_confirm_timeout, PAIR_REJECT_COOLDOWN)
+        start_headless_with_pair_limits(
+            receiver,
+            port,
+            sink_rate,
+            adaptive_jitter,
+            pair_confirm_timeout,
+            PAIR_REJECT_COOLDOWN,
+        )
     }
 
     fn start_headless_with_pair_limits(
-        receiver: &Engine, port: u16, sink_rate: u32, adaptive_jitter: bool,
-        pair_confirm_timeout: Duration, pair_reject_cooldown: Duration,
+        receiver: &Engine,
+        port: u16,
+        sink_rate: u32,
+        adaptive_jitter: bool,
+        pair_confirm_timeout: Duration,
+        pair_reject_cooldown: Duration,
     ) -> SocketAddr {
-        receiver.start_audio_receiver(ReceiverConfig {
-            port,
-            target_buffer_ms: 24.0,
-            try_exclusive: false,
-            headless_sink_rate: Some(sink_rate),
-            adaptive_jitter,
-            allow_unencrypted: false,
-            enable_mdns: false,
-            pair_confirm_timeout,
-            pair_reject_cooldown,
-        }).unwrap()
+        receiver
+            .start_audio_receiver(ReceiverConfig {
+                port,
+                target_buffer_ms: 24.0,
+                try_exclusive: false,
+                headless_sink_rate: Some(sink_rate),
+                adaptive_jitter,
+                allow_unencrypted: false,
+                enable_mdns: false,
+                pair_confirm_timeout,
+                pair_reject_cooldown,
+            })
+            .unwrap()
     }
 
     fn trust_sender(receiver: &Engine, sender: &Engine) {
         let sender = sender.trust.lock().unwrap();
-        receiver.trust.lock().unwrap().save_peer(
-            &sender.local_pubkey_b64(), &sender.local_fingerprint(), sender.device_name(),
-        ).unwrap();
+        receiver
+            .trust
+            .lock()
+            .unwrap()
+            .save_peer(
+                &sender.local_pubkey_b64(),
+                &sender.local_fingerprint(),
+                sender.device_name(),
+            )
+            .unwrap();
     }
 
     fn test_tone(
@@ -1552,7 +1789,10 @@ mod streaming_tests {
             target_addr: (Ipv4Addr::LOCALHOST, address.port()).into(),
             media_transport: MediaTransport::Udp,
             usb_serial: None,
-            capture_mode: SenderCaptureMode::TestTone { freq_hz: 440.0, sample_rate: 48_000 },
+            capture_mode: SenderCaptureMode::TestTone {
+                freq_hz: 440.0,
+                sample_rate: 48_000,
+            },
             sample_format: SampleFormat::S24Packed,
             encrypted: true,
             expected_peer_pubkey_b64,
@@ -1563,10 +1803,16 @@ mod streaming_tests {
     }
 
     fn wait_for_pair(receiver: &Engine) -> PendingPairNotice {
-        wait_for(receiver, |snapshot| snapshot.pending_pair.is_some()).pending_pair.unwrap()
+        wait_for(receiver, |snapshot| snapshot.pending_pair.is_some())
+            .pending_pair
+            .unwrap()
     }
 
-    fn start_and_confirm(receiver: &Engine, sender: &Engine, config: SenderConfig) -> io::Result<()> {
+    fn start_and_confirm(
+        receiver: &Engine,
+        sender: &Engine,
+        config: SenderConfig,
+    ) -> io::Result<()> {
         thread::scope(|scope| {
             let connect = scope.spawn(|| sender.start_audio_sender(config));
             let pending = wait_for_pair(receiver);
@@ -1589,7 +1835,9 @@ mod streaming_tests {
     }
 
     fn wait_for_within(
-        engine: &Engine, timeout: Duration, predicate: impl Fn(&EngineSnapshot) -> bool,
+        engine: &Engine,
+        timeout: Duration,
+        predicate: impl Fn(&EngineSnapshot) -> bool,
     ) -> EngineSnapshot {
         let deadline = Instant::now() + timeout;
         loop {

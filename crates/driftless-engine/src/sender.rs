@@ -1,6 +1,7 @@
 use crate::pairing::{sanitize_peer_name, AwaitingPairNotice};
 use crate::transport::{
-    now_us, read_noise, set_format, stopped, write_tcp_media_frame, Control, Worker, HANDSHAKE_TIMEOUT,
+    now_us, read_noise, set_format, stopped, write_tcp_media_frame, Control, Worker,
+    HANDSHAKE_TIMEOUT,
 };
 use crate::trust::TrustStore;
 use crate::usb::UsbForwardGuard;
@@ -39,14 +40,22 @@ impl std::error::Error for ConnectFailure {
 }
 
 pub fn is_sender_connect_failure(error: &io::Error) -> bool {
-    error.get_ref().is_some_and(|cause| cause.is::<ConnectFailure>())
+    error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<ConnectFailure>())
 }
 
 #[derive(Clone, Debug)]
 pub enum SenderCaptureMode {
     ProcessLoopback,
-    EndpointLoopback { device_id: Option<String>, shrink_period: bool },
-    TestTone { freq_hz: f32, sample_rate: u32 },
+    EndpointLoopback {
+        device_id: Option<String>,
+        shrink_period: bool,
+    },
+    TestTone {
+        freq_hz: f32,
+        sample_rate: u32,
+    },
 }
 
 impl SenderCaptureMode {
@@ -150,10 +159,9 @@ impl Packetizer {
             self.filled = 0;
             self.silent = true;
             self.discontinuity = true;
-            self.shared.requested_format.store(
-                (u64::from(rate) << 16) | u64::from(gen),
-                Ordering::Release,
-            );
+            self.shared
+                .requested_format
+                .store((u64::from(rate) << 16) | u64::from(gen), Ordering::Release);
         }
         if discontinuity {
             self.filled = 0;
@@ -194,7 +202,9 @@ impl Packetizer {
             self.enqueue(gen);
         }
         self.seq = self.seq.wrapping_add(1);
-        self.sample_counter = self.sample_counter.wrapping_add(u64::from(self.frames_per_packet));
+        self.sample_counter = self
+            .sample_counter
+            .wrapping_add(u64::from(self.frames_per_packet));
         self.filled = 0;
         self.silent = true;
     }
@@ -253,7 +263,9 @@ impl Capture {
         match self {
             Self::Tone(worker) => worker.stop(),
             #[cfg(target_os = "windows")]
-            Self::Windows(stream) => stream.stop().map_err(|error| io::Error::other(error.to_string())),
+            Self::Windows(stream) => stream
+                .stop()
+                .map_err(|error| io::Error::other(error.to_string())),
         }
     }
 }
@@ -264,13 +276,19 @@ fn start_capture(
     mut packetizer: Packetizer,
 ) -> io::Result<(Capture, u32, u16)> {
     match mode {
-        SenderCaptureMode::TestTone { freq_hz, sample_rate } => {
+        SenderCaptureMode::TestTone {
+            freq_hz,
+            sample_rate,
+        } => {
             if !(100..=384_000).contains(&sample_rate)
                 || !freq_hz.is_finite()
                 || freq_hz <= 0.0
                 || freq_hz >= sample_rate as f32 / 2.0
             {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid test tone frequency or rate"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid test tone frequency or rate",
+                ));
             }
             let tone = Worker::spawn("audio-test-tone", move |stop| {
                 let batches_per_second = match media_transport {
@@ -313,27 +331,46 @@ fn start_capture(
         mode => {
             use driftless_platform_win::{WinCaptureConfig, WinCaptureMode, WinCaptureStream};
             let (mode, device_id, shrink_period) = match mode {
-                SenderCaptureMode::ProcessLoopback => (WinCaptureMode::ProcessLoopbackExcludeSelf, None, false),
-                SenderCaptureMode::EndpointLoopback { device_id, shrink_period } =>
-                    (WinCaptureMode::EndpointLoopback, device_id, shrink_period),
+                SenderCaptureMode::ProcessLoopback => {
+                    (WinCaptureMode::ProcessLoopbackExcludeSelf, None, false)
+                }
+                SenderCaptureMode::EndpointLoopback {
+                    device_id,
+                    shrink_period,
+                } => (WinCaptureMode::EndpointLoopback, device_id, shrink_period),
                 SenderCaptureMode::TestTone { .. } => unreachable!(),
             };
             let stream = WinCaptureStream::start(
-                WinCaptureConfig { mode, device_id, shrink_period, clock_origin: packetizer.origin },
-                move |samples, meta| packetizer.capture(
-                    samples,
-                    (meta.sample_rate, meta.format_gen),
-                    meta.frames as usize,
-                    meta.silent,
-                    meta.discontinuity,
-                    (meta.rms_dbfs, meta.peak_dbfs),
-                ),
-            ).map_err(|error| io::Error::other(error.to_string()))?;
+                WinCaptureConfig {
+                    mode,
+                    device_id,
+                    shrink_period,
+                    clock_origin: packetizer.origin,
+                },
+                move |samples, meta| {
+                    packetizer.capture(
+                        samples,
+                        (meta.sample_rate, meta.format_gen),
+                        meta.frames as usize,
+                        meta.silent,
+                        meta.discontinuity,
+                        (meta.rms_dbfs, meta.peak_dbfs),
+                    )
+                },
+            )
+            .map_err(|error| io::Error::other(error.to_string()))?;
             let format = stream.initial_format();
-            Ok((Capture::Windows(stream), format.sample_rate, format.format_gen))
+            Ok((
+                Capture::Windows(stream),
+                format.sample_rate,
+                format.format_gen,
+            ))
         }
         #[cfg(not(target_os = "windows"))]
-        _ => Err(io::Error::new(io::ErrorKind::Unsupported, "WASAPI capture requires Windows")),
+        _ => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "WASAPI capture requires Windows",
+        )),
     }
 }
 
@@ -376,7 +413,11 @@ fn run(
     stop: &Arc<AtomicBool>,
     ready: &mpsc::SyncSender<io::Result<()>>,
 ) -> io::Result<()> {
-    if let Some(key) = config.expected_peer_pubkey_b64.as_ref().filter(|_| config.encrypted) {
+    if let Some(key) = config
+        .expected_peer_pubkey_b64
+        .as_ref()
+        .filter(|_| config.encrypted)
+    {
         trust.lock().unwrap().watch_revocation(key, stop);
     }
     let mut ready = Some(ready);
@@ -402,8 +443,10 @@ fn run(
         }
         if !config.auto_reconnect {
             return match error.kind() {
-                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionAborted
-                | io::ErrorKind::ConnectionReset | io::ErrorKind::NotConnected
+                io::ErrorKind::BrokenPipe
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::NotConnected
                 | io::ErrorKind::UnexpectedEof => Ok(()),
                 _ => Err(error),
             };
@@ -421,7 +464,9 @@ fn run(
         let backoff = [1, 2, 4, 5][attempt.saturating_sub(1).min(3) as usize];
         let deadline = Instant::now() + Duration::from_secs(backoff);
         while !stopped(stop) {
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { break };
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
             thread::sleep(remaining.min(Duration::from_millis(50)));
         }
     }
@@ -431,12 +476,18 @@ fn run(
 fn is_transient(error: &io::Error) -> bool {
     matches!(
         error.kind(),
-        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::ConnectionReset | io::ErrorKind::NotConnected
-            | io::ErrorKind::UnexpectedEof | io::ErrorKind::TimedOut
-            | io::ErrorKind::WouldBlock | io::ErrorKind::ConnectionRefused
-            | io::ErrorKind::AddrNotAvailable | io::ErrorKind::NetworkDown
-            | io::ErrorKind::NetworkUnreachable | io::ErrorKind::HostUnreachable
+        io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::NotConnected
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::WouldBlock
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::AddrNotAvailable
+            | io::ErrorKind::NetworkDown
+            | io::ErrorKind::NetworkUnreachable
+            | io::ErrorKind::HostUnreachable
     )
 }
 
@@ -449,11 +500,19 @@ fn run_session(
     on_connected: impl FnOnce(Option<String>),
 ) -> io::Result<()> {
     let origin = Instant::now();
-    let usb_guard = config.usb_serial.as_deref()
+    let usb_guard = config
+        .usb_serial
+        .as_deref()
         .map(|serial| UsbForwardGuard::open(serial, config.target_addr.port()))
         .transpose()?;
-    let peer = usb_guard.as_ref().map_or(config.target_addr, UsbForwardGuard::local_addr);
-    let media_transport = if usb_guard.is_some() { MediaTransport::TcpFramed } else { config.media_transport };
+    let peer = usb_guard
+        .as_ref()
+        .map_or(config.target_addr, UsbForwardGuard::local_addr);
+    let media_transport = if usb_guard.is_some() {
+        MediaTransport::TcpFramed
+    } else {
+        config.media_transport
+    };
     let udp_mode = media_transport == MediaTransport::Udp;
     let name = config.capture_mode.name();
     let tcp = connect_control(peer, attempt, stop)
@@ -462,8 +521,14 @@ fn run_session(
         return Err(io::Error::new(io::ErrorKind::Interrupted, "已取消连接"));
     }
     let mut control = Control::new(tcp, origin)?;
-    control.writer().lock().unwrap().set_write_timeout(Some(Duration::from_millis(100)))?;
-    control.send(ControlMessage::Hello { version: PROTOCOL_VERSION })?;
+    control
+        .writer()
+        .lock()
+        .unwrap()
+        .set_write_timeout(Some(Duration::from_millis(100)))?;
+    control.send(ControlMessage::Hello {
+        version: PROTOCOL_VERSION,
+    })?;
     let (cipher, sas_code, peer_name, peer_key) = if config.encrypted {
         let (cipher, sas, name, key) = authenticate(&mut control, config, status, trust, stop)?;
         (Some(cipher), Some(sas), Some(name), Some(key))
@@ -471,14 +536,21 @@ fn run_session(
         (None, None, None, None)
     };
     let media_output = if udp_mode {
-        let udp = UdpSocket::bind(if peer.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
+        let udp = UdpSocket::bind(if peer.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        })?;
         udp.set_nonblocking(true)?;
         MediaOutput::Udp(udp)
     } else {
         MediaOutput::Tcp(control.writer())
     };
     let shared = Arc::new(MediaState::default());
-    shared.redundancy_active.store(udp_mode && config.redundancy_mode == RedundancyMode::Always, Ordering::Relaxed);
+    shared.redundancy_active.store(
+        udp_mode && config.redundancy_mode == RedundancyMode::Always,
+        Ordering::Relaxed,
+    );
     let (producer, consumer) = RingBuffer::new(128);
     let stream_id = std::collections::hash_map::RandomState::new().hash_one(origin) as u32;
     let packetizer = Packetizer {
@@ -497,27 +569,49 @@ fn run_session(
         discontinuity: true,
         dither: TpdfDither::default(),
     };
-    let (capture, rate, gen) = start_capture(config.capture_mode.clone(), media_transport, packetizer)?;
+    let (capture, rate, gen) =
+        start_capture(config.capture_mode.clone(), media_transport, packetizer)?;
     let mut format = audio_format(rate, config.sample_format);
     let mut generation = gen;
-    let Some((port, rate, burst)) = negotiate(&mut control, format, generation, media_transport, stop)? else {
+    let Some((port, rate, burst)) =
+        negotiate(&mut control, format, generation, media_transport, stop)?
+    else {
         return if attempt == 0 {
-            Err(io::Error::new(io::ErrorKind::ConnectionAborted, "receiver stopped"))
+            Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "receiver stopped",
+            ))
         } else {
             Ok(())
         };
     };
     #[cfg(target_os = "windows")]
-    let mute_guard = if config.mute_local_on_stream && matches!(config.capture_mode, SenderCaptureMode::ProcessLoopback) {
-        Some(driftless_platform_win::LocalSpeakerMuteGuard::mute_default().map_err(io::Error::other)?)
+    let mute_guard = if config.mute_local_on_stream
+        && matches!(config.capture_mode, SenderCaptureMode::ProcessLoopback)
+    {
+        Some(
+            driftless_platform_win::LocalSpeakerMuteGuard::mute_default()
+                .map_err(io::Error::other)?,
+        )
     } else {
         None
     };
     let media = {
         let shared = Arc::clone(&shared);
-        let worker_name = if udp_mode { "audio-udp-tx" } else { "audio-tcp-tx" };
+        let worker_name = if udp_mode {
+            "audio-udp-tx"
+        } else {
+            "audio-tcp-tx"
+        };
         Worker::spawn(worker_name, move |stop| {
-            send_media(&media_output, peer, consumer, &shared, cipher.as_ref(), stop)
+            send_media(
+                &media_output,
+                peer,
+                consumer,
+                &shared,
+                cipher.as_ref(),
+                stop,
+            )
         })?
     };
     {
@@ -548,7 +642,9 @@ fn run_session(
                 generation = requested as u16;
                 format = audio_format((requested >> 16) as u32, config.sample_format);
                 shared.approved_gen_and_port.store(0, Ordering::Release);
-                let Some((port, rate, burst)) = negotiate(&mut control, format, generation, media_transport, stop)? else {
+                let Some((port, rate, burst)) =
+                    negotiate(&mut control, format, generation, media_transport, stop)?
+                else {
                     return Ok(());
                 };
                 approve(&shared, generation, port);
@@ -567,7 +663,10 @@ fn run_session(
                 last_received = Instant::now();
                 control.handle_clock(message)?;
             } else if last_received.elapsed() >= HANDSHAKE_TIMEOUT {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "receiver control connection timed out"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "receiver control connection timed out",
+                ));
             }
             control.sync()?;
             let mut status = status.write().unwrap();
@@ -580,11 +679,21 @@ fn run_session(
             snapshot.qos_active = shared.qos_active.load(Ordering::Relaxed);
             let now = Instant::now();
             if let Some(ControlMessage::Telemetry {
-                packets_received, packets_lost, underruns, overruns, buffer_level_ms,
-                drift_ppm, jitter_p99_ms, output_latency_ms, estimated_e2e_latency_ms,
-                redundancy_recovered, adaptive_target_ms,
-            }) = message {
-                if udp_mode && config.redundancy_mode == RedundancyMode::Auto
+                packets_received,
+                packets_lost,
+                underruns,
+                overruns,
+                buffer_level_ms,
+                drift_ppm,
+                jitter_p99_ms,
+                output_latency_ms,
+                estimated_e2e_latency_ms,
+                redundancy_recovered,
+                adaptive_target_ms,
+            }) = message
+            {
+                if udp_mode
+                    && config.redundancy_mode == RedundancyMode::Auto
                     && (packets_lost > previous_lost || jitter_p99_ms > 10.0)
                 {
                     redundancy_until = Some(now + Duration::from_secs(15));
@@ -649,30 +758,43 @@ fn authenticate(
 ) -> io::Result<(MediaCipher, String, String, String)> {
     let (mut handshake, device_name) = {
         let trust = trust.lock().unwrap();
-        let handshake = NoiseHandshake::new_initiator(trust.identity()).map_err(io::Error::other)?;
+        let handshake =
+            NoiseHandshake::new_initiator(trust.identity()).map_err(io::Error::other)?;
         (handshake, trust.device_name().to_owned())
     };
     control.send_noise(1, handshake.write_message(&[]).map_err(io::Error::other)?)?;
     let remote_name = read_noise(&mut handshake, 2, control.read_handshake(stop)?)?;
     let remote_name = String::from_utf8(remote_name).map_err(io::Error::other)?;
-    let remote_name = sanitize_peer_name(&remote_name, &config.target_addr.ip().to_string());
+    let display_name = sanitize_peer_name(&remote_name, &config.target_addr.ip().to_string());
     let media_key = generate_media_key().map_err(io::Error::other)?;
     let pair = NoisePairPayload {
         device_name,
         media_key_b64: STANDARD.encode(media_key),
     };
-    let message = handshake.write_message(&serde_json::to_vec(&pair)?).map_err(io::Error::other)?;
+    let message = handshake
+        .write_message(&serde_json::to_vec(&pair)?)
+        .map_err(io::Error::other)?;
     let outcome = handshake.into_outcome().map_err(io::Error::other)?;
     // Step 3 carries the media key, so verify the responder before sending it.
-    if config.expected_peer_pubkey_b64.as_ref().is_some_and(|key| key != &outcome.remote_pubkey_b64) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "接收端身份公钥不匹配，已中止连接"));
+    if config
+        .expected_peer_pubkey_b64
+        .as_ref()
+        .is_some_and(|key| key != &outcome.remote_pubkey_b64)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "接收端身份公钥不匹配，已中止连接",
+        ));
     }
     if config.expected_peer_pubkey_b64.is_none() {
-        trust.lock().unwrap().watch_revocation(&outcome.remote_pubkey_b64, stop);
+        trust
+            .lock()
+            .unwrap()
+            .watch_revocation(&outcome.remote_pubkey_b64, stop);
     }
     control.send_noise(3, message)?;
     let notice = AwaitingPairNotice {
-        name: remote_name.clone(),
+        name: display_name.clone(),
         sas_code: outcome.sas_code.clone(),
     };
     let show_at = Instant::now() + Duration::from_millis(400);
@@ -698,24 +820,52 @@ fn authenticate(
         status.write().unwrap().snapshot.awaiting_pair_confirmation = None;
     }
     let (accepted, sas_code, reason) = match result? {
-        ControlMessage::PairResult { accepted, sas_code, reason, .. } => (accepted, sas_code, reason),
+        ControlMessage::PairResult {
+            accepted,
+            sas_code,
+            reason,
+            ..
+        } => (accepted, sas_code, reason),
         ControlMessage::Retry { reason } => {
             return Err(io::Error::new(io::ErrorKind::ConnectionAborted, reason));
         }
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "expected pairing result")),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "expected pairing result",
+            ))
+        }
     };
     if !accepted {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason.unwrap_or_else(|| "pairing rejected".into())));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            reason.unwrap_or_else(|| "pairing rejected".into()),
+        ));
     }
     if sas_code.as_deref() != Some(outcome.sas_code.as_str()) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "receiver SAS does not match the Noise handshake"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "receiver SAS does not match the Noise handshake",
+        ));
     }
     let mut trust = trust.lock().unwrap();
     if stopped(stop) {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "已取消连接"));
     }
-    trust.remember_peer(&outcome.remote_pubkey_b64, &outcome.remote_fingerprint, &remote_name);
-    Ok((MediaCipher::new(&media_key), outcome.sas_code, remote_name, outcome.remote_pubkey_b64))
+    trust.remember_peer(
+        &outcome.remote_pubkey_b64,
+        &outcome.remote_fingerprint,
+        &display_name,
+    );
+    if let Some(serial) = &config.usb_serial {
+        let _ = trust.save_usb_name(serial, &remote_name);
+    }
+    Ok((
+        MediaCipher::new(&media_key),
+        outcome.sas_code,
+        display_name,
+        outcome.remote_pubkey_b64,
+    ))
 }
 
 fn approve(shared: &MediaState, generation: u16, port: u16) {
@@ -730,7 +880,11 @@ fn audio_format(sample_rate: u32, sample_format: SampleFormat) -> AudioFormat {
         sample_rate,
         channels: 2,
         sample_format,
-        frames_per_packet: AudioFormat::recommended_frames_per_packet(sample_rate, 2, sample_format),
+        frames_per_packet: AudioFormat::recommended_frames_per_packet(
+            sample_rate,
+            2,
+            sample_format,
+        ),
     }
 }
 
@@ -742,21 +896,36 @@ fn negotiate(
     stop: &AtomicBool,
 ) -> io::Result<Option<(u16, u32, u32)>> {
     control.send(ControlMessage::FormatNegotiate {
-        format, mtu: MAX_SAFE_UDP_PAYLOAD as u16, format_gen, media_transport,
+        format,
+        mtu: MAX_SAFE_UDP_PAYLOAD as u16,
+        format_gen,
+        media_transport,
     })?;
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     while !stopped(stop) && Instant::now() < deadline {
-        let Some(message) = control.read()? else { continue };
+        let Some(message) = control.read()? else {
+            continue;
+        };
         match message {
             ControlMessage::FormatAck {
-                accepted, format_gen: ack_gen, udp_port, device_sample_rate, device_burst_frames, reason,
+                accepted,
+                format_gen: ack_gen,
+                udp_port,
+                device_sample_rate,
+                device_burst_frames,
+                reason,
                 media_transport: ack_transport,
             } if ack_gen == format_gen => {
                 if accepted && ack_transport != media_transport {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "receiver does not support the requested media transport"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "receiver does not support the requested media transport",
+                    ));
                 }
-                if accepted && (ack_transport == MediaTransport::TcpFramed || udp_port != 0)
-                    && device_sample_rate != 0 && device_burst_frames != 0
+                if accepted
+                    && (ack_transport == MediaTransport::TcpFramed || udp_port != 0)
+                    && device_sample_rate != 0
+                    && device_burst_frames != 0
                 {
                     return Ok(Some((udp_port, device_sample_rate, device_burst_frames)));
                 }
@@ -772,7 +941,10 @@ fn negotiate(
             other => control.handle_clock(&other)?,
         }
     }
-    Err(io::Error::new(io::ErrorKind::TimedOut, "waiting for audio format acknowledgement"))
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "waiting for audio format acknowledgement",
+    ))
 }
 
 fn send_media(
@@ -799,7 +971,9 @@ fn send_media(
                 {
                     drop(qos_flow.take());
                     qos_flow = driftless_platform_win::WinQosFlow::attach_udp_socket(_udp, peer);
-                    shared.qos_active.store(qos_flow.is_some(), Ordering::Relaxed);
+                    shared
+                        .qos_active
+                        .store(qos_flow.is_some(), Ordering::Relaxed);
                 }
             }
             _ => {}
@@ -811,13 +985,17 @@ fn send_media(
         if approved == 0 || packet.generation != (approved >> 16) as u16 {
             continue;
         }
-        let Ok(header) = MediaHeader::decode(&packet.bytes[..usize::from(packet.len)]) else { continue };
+        let Ok(header) = MediaHeader::decode(&packet.bytes[..usize::from(packet.len)]) else {
+            continue;
+        };
         let (prefix, tx_buf) = frame.split_at_mut(4);
         if let Some(len) = prepare_packet(&packet, header, cipher, tx_buf) {
             let sent = match output {
                 MediaOutput::Udp(udp) => udp.send_to(&tx_buf[..len], peer).is_ok(),
                 MediaOutput::Tcp(writer) => {
-                    prefix.copy_from_slice(&encode_tcp_media_prefix(len).expect("bounded media packet"));
+                    prefix.copy_from_slice(
+                        &encode_tcp_media_prefix(len).expect("bounded media packet"),
+                    );
                     if write_tcp_media_frame(writer, &frame[..4 + len]).is_err() {
                         return;
                     }
@@ -828,7 +1006,9 @@ fn send_media(
                 shared.packets_sent.fetch_add(1, Ordering::Relaxed);
             }
         }
-        let MediaOutput::Udp(udp) = output else { continue };
+        let MediaOutput::Udp(udp) = output else {
+            continue;
+        };
         if let Some((bytes, len, generation)) = pending_dup.take() {
             if generation == packet.generation && udp.send_to(&bytes[..len], peer).is_ok() {
                 shared.packets_sent.fetch_add(1, Ordering::Relaxed);
@@ -836,7 +1016,10 @@ fn send_media(
         }
         if shared.redundancy_active.load(Ordering::Relaxed) {
             let mut duplicate = [0; MEDIA_HEADER_LEN + MAX_SAFE_UDP_PAYLOAD + AEAD_TAG_LEN];
-            let header = MediaHeader { flags: header.flags | flags::DUPLICATE, ..header };
+            let header = MediaHeader {
+                flags: header.flags | flags::DUPLICATE,
+                ..header
+            };
             pending_dup = prepare_packet(&packet, header, cipher, &mut duplicate)
                 .map(|len| (duplicate, len, packet.generation));
         }
@@ -904,7 +1087,9 @@ mod tests {
     #[test]
     fn sends_an_authenticated_duplicate_after_the_next_primary() {
         let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
-        receiver.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
         let peer = receiver.local_addr().unwrap();
         let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
         let shared = Arc::new(MediaState::default());
@@ -918,9 +1103,16 @@ mod tests {
                 generation: 1,
             };
             MediaHeader {
-                flags: 0, stream_id: 1, format_gen: 1, payload_len: 6, seq,
-                sample_counter: u64::from(seq), tx_timestamp_us: seq,
-            }.encode(&mut packet.bytes).unwrap();
+                flags: 0,
+                stream_id: 1,
+                format_gen: 1,
+                payload_len: 6,
+                seq,
+                sample_counter: u64::from(seq),
+                tx_timestamp_us: seq,
+            }
+            .encode(&mut packet.bytes)
+            .unwrap();
             packet.bytes[MEDIA_HEADER_LEN..MEDIA_HEADER_LEN + 6].fill(seq as u8 + 1);
             assert!(producer.push(packet).is_ok());
         }
@@ -928,8 +1120,16 @@ mod tests {
         let worker = {
             let cipher = cipher.clone();
             Worker::spawn("test-udp-tx", move |stop| {
-                send_media(&MediaOutput::Udp(udp), peer, consumer, &shared, Some(&cipher), stop);
-            }).unwrap()
+                send_media(
+                    &MediaOutput::Udp(udp),
+                    peer,
+                    consumer,
+                    &shared,
+                    Some(&cipher),
+                    stop,
+                );
+            })
+            .unwrap()
         };
         let mut primary_ciphertext = [0; 6];
         for (seq, duplicate) in [(0, false), (1, false), (0, true)] {
@@ -944,8 +1144,16 @@ mod tests {
             } else if duplicate {
                 assert_ne!(ciphertext, primary_ciphertext);
             }
-            assert_eq!(cipher.decrypt_packet_in_place(&header, &mut bytes[..len]).unwrap(), 6);
-            assert_eq!(&bytes[MEDIA_HEADER_LEN..MEDIA_HEADER_LEN + 6], &[seq as u8 + 1; 6]);
+            assert_eq!(
+                cipher
+                    .decrypt_packet_in_place(&header, &mut bytes[..len])
+                    .unwrap(),
+                6
+            );
+            assert_eq!(
+                &bytes[MEDIA_HEADER_LEN..MEDIA_HEADER_LEN + 6],
+                &[seq as u8 + 1; 6]
+            );
         }
         worker.stop().unwrap();
     }

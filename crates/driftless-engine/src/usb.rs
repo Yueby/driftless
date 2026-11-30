@@ -14,6 +14,7 @@ pub struct UsbDevice {
     pub serial: String,
     pub model: String,
     pub state: String,
+    pub known_name: Option<String>,
     /// IPv4 addresses the device itself reports (via `adb shell ip`), used to recognise that a
     /// USB device and a LAN-discovered receiver are the same machine. Filled in asynchronously:
     /// empty until the first lookup for this serial completes.
@@ -41,25 +42,32 @@ fn attach_lan_ips(
     devices: io::Result<Vec<UsbDevice>>,
     cache: &'static Mutex<HashMap<String, LanIps>>,
 ) -> Vec<UsbDevice> {
-    let Ok(mut devices) = devices else { return Vec::new() };
+    let Ok(mut devices) = devices else {
+        return Vec::new();
+    };
     let mut entries = cache.lock().unwrap();
     entries.retain(|serial, _| devices.iter().any(|device| device.serial == *serial));
     for device in devices.iter_mut().filter(|device| device.state == "device") {
-        let entry = entries.entry(device.serial.clone())
-            .or_insert(LanIps { ips: Vec::new(), checked: None, refreshing: false });
+        let entry = entries.entry(device.serial.clone()).or_insert(LanIps {
+            ips: Vec::new(),
+            checked: None,
+            refreshing: false,
+        });
         if !entry.refreshing && entry.checked.is_none_or(|at| at.elapsed() >= LAN_IP_TTL) {
             entry.refreshing = true;
             let serial = device.serial.clone();
-            let spawned = std::thread::Builder::new().name("usb-lan-ips".into()).spawn(move || {
-                let ips = query_lan_ips(&serial);
-                if let Some(entry) = cache.lock().unwrap().get_mut(&serial) {
-                    if let Ok(ips) = ips {
-                        entry.ips = ips;
+            let spawned = std::thread::Builder::new()
+                .name("usb-lan-ips".into())
+                .spawn(move || {
+                    let ips = query_lan_ips(&serial);
+                    if let Some(entry) = cache.lock().unwrap().get_mut(&serial) {
+                        if let Ok(ips) = ips {
+                            entry.ips = ips;
+                        }
+                        entry.checked = Some(Instant::now());
+                        entry.refreshing = false;
                     }
-                    entry.checked = Some(Instant::now());
-                    entry.refreshing = false;
-                }
-            });
+                });
             if spawned.is_err() {
                 entry.refreshing = false;
             }
@@ -90,7 +98,8 @@ fn parse_ipv4_addrs(output: &str) -> Vec<String> {
             if field != "inet" {
                 continue;
             }
-            let ip = fields.next()
+            let ip = fields
+                .next()
                 .and_then(|addr| addr.split('/').next())
                 .and_then(|addr| addr.parse::<Ipv4Addr>().ok())
                 .filter(|ip| !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified());
@@ -110,29 +119,41 @@ fn query_devices() -> io::Result<Vec<UsbDevice>> {
 }
 
 fn parse_devices_l(devices: &str) -> Vec<UsbDevice> {
-    devices.lines().filter_map(|line| {
-        let mut fields = line.split_whitespace();
-        let serial = fields.next()?;
-        let state = fields.next()?;
-        if !is_usb_serial(serial) {
-            return None;
-        }
-        let mut model = None;
-        let mut device = None;
-        for field in fields {
-            if let Some(value) = field.strip_prefix("model:").filter(|value| !value.is_empty()) {
-                model = Some(value);
-            } else if let Some(value) = field.strip_prefix("device:").filter(|value| !value.is_empty()) {
-                device = Some(value);
+    devices
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let serial = fields.next()?;
+            let state = fields.next()?;
+            if !is_usb_serial(serial) {
+                return None;
             }
-        }
-        Some(UsbDevice {
-            serial: serial.into(),
-            model: model.or(device).map_or_else(|| serial.into(), |value| value.replace('_', " ")),
-            state: state.into(),
-            lan_ips: Vec::new(),
+            let mut model = None;
+            let mut device = None;
+            for field in fields {
+                if let Some(value) = field
+                    .strip_prefix("model:")
+                    .filter(|value| !value.is_empty())
+                {
+                    model = Some(value);
+                } else if let Some(value) = field
+                    .strip_prefix("device:")
+                    .filter(|value| !value.is_empty())
+                {
+                    device = Some(value);
+                }
+            }
+            Some(UsbDevice {
+                serial: serial.into(),
+                model: model
+                    .or(device)
+                    .map_or_else(|| serial.into(), |value| value.replace('_', " ")),
+                state: state.into(),
+                known_name: None,
+                lan_ips: Vec::new(),
+            })
         })
-    }).collect()
+        .collect()
 }
 
 fn is_usb_serial(serial: &str) -> bool {
@@ -152,12 +173,21 @@ pub struct UsbForwardGuard {
 impl UsbForwardGuard {
     pub fn open(serial: &str, remote_port: u16) -> io::Result<Self> {
         if !is_usb_serial(serial) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid USB ADB serial"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid USB ADB serial",
+            ));
         }
         let mut socket = connect_server(QUERY_TIMEOUT, true)?;
-        send_request(&mut socket, &format!("host-serial:{serial}:forward:tcp:0;tcp:{remote_port}"))?;
+        send_request(
+            &mut socket,
+            &format!("host-serial:{serial}:forward:tcp:0;tcp:{remote_port}"),
+        )?;
         let local_port = read_forward_port(&mut socket)?;
-        Ok(Self { serial: serial.into(), local_port })
+        Ok(Self {
+            serial: serial.into(),
+            local_port,
+        })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -168,7 +198,10 @@ impl UsbForwardGuard {
 impl Drop for UsbForwardGuard {
     fn drop(&mut self) {
         if let Ok(mut socket) = connect_server(Duration::from_millis(200), false) {
-            let request = format!("host-serial:{}:killforward:tcp:{}", self.serial, self.local_port);
+            let request = format!(
+                "host-serial:{}:killforward:tcp:{}",
+                self.serial, self.local_port
+            );
             if send_request(&mut socket, &request).is_ok() && read_status(&mut socket).is_ok() {
                 let _ = read_status(&mut socket);
             }
@@ -180,7 +213,11 @@ fn connect_server(timeout: Duration, start_if_refused: bool) -> io::Result<TcpSt
     let connect = || TcpStream::connect_timeout(&ADB_SERVER, timeout);
     let socket = match connect() {
         Err(error) if start_if_refused && error.kind() == io::ErrorKind::ConnectionRefused => {
-            if try_start_server() { connect()? } else { return Err(error) }
+            if try_start_server() {
+                connect()?
+            } else {
+                return Err(error);
+            }
         }
         result => result?,
     };
@@ -205,7 +242,10 @@ fn read_status(reader: &mut impl Read) -> io::Result<()> {
     match &read_word(reader)? {
         b"OKAY" => Ok(()),
         b"FAIL" => Err(adb_error(read_string(reader)?)),
-        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "invalid ADB status")),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid ADB status",
+        )),
     }
 }
 
@@ -215,7 +255,8 @@ fn read_string(reader: &mut impl Read) -> io::Result<String> {
 }
 
 fn read_string_with_prefix(reader: &mut impl Read, prefix: [u8; 4]) -> io::Result<String> {
-    let len = std::str::from_utf8(&prefix).ok()
+    let len = std::str::from_utf8(&prefix)
+        .ok()
         .filter(|text| text.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .and_then(|text| u16::from_str_radix(text, 16).ok())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid ADB response length"))?;
@@ -231,7 +272,9 @@ fn read_forward_port(reader: &mut impl Read) -> io::Result<u16> {
         prefix if &prefix == b"FAIL" => return Err(adb_error(read_string(reader)?)),
         prefix => read_string_with_prefix(reader, prefix)?,
     };
-    port.parse::<u16>().ok().filter(|port| *port != 0)
+    port.parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid ADB forward port"))
 }
 
@@ -270,9 +313,13 @@ fn try_start_server() -> bool {
     }
 
     let Some(adb) = find_adb() else { return false };
-    let Ok(mut child) = Command::new(adb).arg("start-server")
+    let Ok(mut child) = Command::new(adb)
+        .arg("start-server")
         .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
     else {
         return false;
     };
@@ -294,13 +341,19 @@ fn find_adb() -> Option<std::path::PathBuf> {
     use std::{env, path::PathBuf};
 
     let path = env::var_os("PATH").unwrap_or_default();
-    let sdk_roots = ["ANDROID_HOME", "ANDROID_SDK_ROOT"].into_iter()
-        .filter_map(env::var_os).map(PathBuf::from)
+    let sdk_roots = ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .map(PathBuf::from)
         .chain(env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Android/Sdk")))
         .chain([PathBuf::from("D:/Develop/Android/Sdk")]);
     env::split_paths(&path)
         .chain(sdk_roots.map(|root| root.join("platform-tools")))
-        .chain(env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)))
+        .chain(
+            env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(PathBuf::from)),
+        )
         .map(|dir| dir.join("adb.exe"))
         .find(|path| path.is_file())
 }
@@ -312,10 +365,16 @@ mod tests {
     #[test]
     fn retains_cached_lan_ips_when_listing_devices_fails() {
         static CACHE: OnceLock<Mutex<HashMap<String, LanIps>>> = OnceLock::new();
-        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::from([(
-            "usb-device".into(),
-            LanIps { ips: vec!["192.168.0.10".into()], checked: Some(Instant::now()), refreshing: false },
-        )])));
+        let cache = CACHE.get_or_init(|| {
+            Mutex::new(HashMap::from([(
+                "usb-device".into(),
+                LanIps {
+                    ips: vec!["192.168.0.10".into()],
+                    checked: Some(Instant::now()),
+                    refreshing: false,
+                },
+            )]))
+        });
         assert!(attach_lan_ips(Err(io::ErrorKind::TimedOut.into()), cache).is_empty());
         assert_eq!(cache.lock().unwrap()["usb-device"].ips, ["192.168.0.10"]);
         assert!(attach_lan_ips(Ok(Vec::new()), cache).is_empty());
@@ -331,20 +390,32 @@ mod tests {
             "192.168.0.10:5555 device\n",
             "emulator-5554 device\n",
         ));
-        assert_eq!(devices, [UsbDevice {
-            serial: "8e831fb8".into(), model: "PKX110".into(), state: "device".into(),
-            lan_ips: Vec::new(),
-        }]);
+        assert_eq!(
+            devices,
+            [UsbDevice {
+                serial: "8e831fb8".into(),
+                model: "PKX110".into(),
+                state: "device".into(),
+                known_name: None,
+                lan_ips: Vec::new(),
+            }]
+        );
 
         assert_eq!(
             parse_devices_l("unauth unauthorized\noffline offline device:Pixel_8\n"),
             [
                 UsbDevice {
-                    serial: "unauth".into(), model: "unauth".into(), state: "unauthorized".into(),
+                    serial: "unauth".into(),
+                    model: "unauth".into(),
+                    state: "unauthorized".into(),
+                    known_name: None,
                     lan_ips: Vec::new(),
                 },
                 UsbDevice {
-                    serial: "offline".into(), model: "Pixel 8".into(), state: "offline".into(),
+                    serial: "offline".into(),
+                    model: "Pixel 8".into(),
+                    state: "offline".into(),
+                    known_name: None,
                     lan_ips: Vec::new(),
                 },
             ]
@@ -360,7 +431,10 @@ mod tests {
             "22: wlan1    inet 192.168.31.168/24 scope global wlan1\n",
             "23: rndis1    inet 192.168.42.129/24 scope global rndis1\n",
         );
-        assert_eq!(parse_ipv4_addrs(output), ["192.168.31.168", "192.168.42.129"]);
+        assert_eq!(
+            parse_ipv4_addrs(output),
+            ["192.168.31.168", "192.168.42.129"]
+        );
         assert!(parse_ipv4_addrs("").is_empty());
     }
 
@@ -374,14 +448,30 @@ mod tests {
     #[test]
     fn reports_adb_forward_errors_and_invalid_ports() {
         for mut response in [b"FAIL0004oops".as_slice(), b"OKAYFAIL0004oops".as_slice()] {
-            assert_eq!(read_forward_port(&mut response).unwrap_err().to_string(), "oops");
+            assert_eq!(
+                read_forward_port(&mut response).unwrap_err().to_string(),
+                "oops"
+            );
         }
         let mut detached = b"OKAYFAIL001Bdevice '8e831fb8' not found".as_slice();
-        assert_eq!(read_forward_port(&mut detached).unwrap_err().kind(), io::ErrorKind::NotConnected);
+        assert_eq!(
+            read_forward_port(&mut detached).unwrap_err().kind(),
+            io::ErrorKind::NotConnected
+        );
         let mut offline = b"FAIL000Edevice offline".as_slice();
-        assert_eq!(read_forward_port(&mut offline).unwrap_err().kind(), io::ErrorKind::NotConnected);
-        for mut response in [b"OKAY00010".as_slice(), b"OKAY000565536".as_slice(), b"OKAYBAD!".as_slice()] {
-            assert_eq!(read_forward_port(&mut response).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            read_forward_port(&mut offline).unwrap_err().kind(),
+            io::ErrorKind::NotConnected
+        );
+        for mut response in [
+            b"OKAY00010".as_slice(),
+            b"OKAY000565536".as_slice(),
+            b"OKAYBAD!".as_slice(),
+        ] {
+            assert_eq!(
+                read_forward_port(&mut response).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
         }
     }
 }

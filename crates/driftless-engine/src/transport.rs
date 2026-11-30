@@ -31,7 +31,10 @@ impl Worker {
         let thread = thread::Builder::new()
             .name(name.into())
             .spawn(move || run(&stop))?;
-        Ok(Self { done, thread: Some(thread) })
+        Ok(Self {
+            done,
+            thread: Some(thread),
+        })
     }
 
     pub(crate) fn is_finished(&self) -> bool {
@@ -49,7 +52,9 @@ impl Worker {
     fn finish(&mut self) -> io::Result<()> {
         self.done.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
-            thread.join().map_err(|_| io::Error::other("streaming worker panicked"))?;
+            thread
+                .join()
+                .map_err(|_| io::Error::other("streaming worker panicked"))?;
         }
         Ok(())
     }
@@ -152,7 +157,10 @@ impl Control {
     pub(crate) fn send(&mut self, message: ControlMessage) -> io::Result<()> {
         let mut socket = self.writer.lock().unwrap();
         let result = write_control_message(&mut *socket, &message);
-        if result.as_ref().is_err_and(|error| error.kind() != io::ErrorKind::InvalidInput) {
+        if result
+            .as_ref()
+            .is_err_and(|error| error.kind() != io::ErrorKind::InvalidInput)
+        {
             let _ = socket.shutdown(Shutdown::Both);
         }
         result
@@ -163,12 +171,19 @@ impl Control {
     }
 
     pub(crate) fn set_media_read_timeout(&self, tcp_media: bool) -> io::Result<()> {
-        let timeout = if tcp_media { Duration::from_millis(2) } else { POLL };
+        let timeout = if tcp_media {
+            Duration::from_millis(2)
+        } else {
+            POLL
+        };
         self.socket.set_read_timeout(Some(timeout))
     }
 
     pub(crate) fn send_noise(&mut self, step: u8, message: Vec<u8>) -> io::Result<()> {
-        self.send(ControlMessage::NoiseHandshake { step, payload_b64: STANDARD.encode(message) })
+        self.send(ControlMessage::NoiseHandshake {
+            step,
+            payload_b64: STANDARD.encode(message),
+        })
     }
 
     pub(crate) fn read_handshake(&mut self, stop: &AtomicBool) -> io::Result<ControlMessage> {
@@ -185,7 +200,10 @@ impl Control {
                 return Ok(message);
             }
         }
-        Err(io::Error::new(io::ErrorKind::TimedOut, "waiting for Noise handshake"))
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "waiting for Noise handshake",
+        ))
     }
 
     pub(crate) fn read(&mut self) -> io::Result<Option<ControlMessage>> {
@@ -193,7 +211,8 @@ impl Control {
             Some(TcpEvent::Control(message)) => Ok(Some(message)),
             None => Ok(None),
             Some(TcpEvent::Media(_)) => Err(io::Error::new(
-                io::ErrorKind::InvalidData, "unexpected media frame",
+                io::ErrorKind::InvalidData,
+                "unexpected media frame",
             )),
         }
     }
@@ -204,20 +223,32 @@ impl Control {
         }
         let mut bytes = [0; 16384];
         match self.socket.read(&mut bytes) {
-            Ok(0) => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "control connection closed")),
+            Ok(0) => Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "control connection closed",
+            )),
             Ok(count) => {
                 self.pending.extend_from_slice(&bytes[..count]);
                 self.take_buffered_event(media_out)
             }
-            Err(error) if matches!(
-                error.kind(),
-                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
-            ) => Ok(None),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                Ok(None)
+            }
             Err(error) => Err(error),
         }
     }
 
-    pub(crate) fn take_buffered_event(&mut self, media_out: &mut [u8]) -> io::Result<Option<TcpEvent>> {
+    pub(crate) fn take_buffered_event(
+        &mut self,
+        media_out: &mut [u8],
+    ) -> io::Result<Option<TcpEvent>> {
         let Some(prefix) = self.pending.get(..4) else {
             return Ok(None);
         };
@@ -228,7 +259,10 @@ impl Control {
             TcpFrameHeader::Media(len) => (len, true),
         };
         if is_media && (media_out.is_empty() || len > media_out.len()) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected media frame"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected media frame",
+            ));
         }
         let Some(frame) = self.pending.get(..len + 4) else {
             return Ok(None);
@@ -237,8 +271,10 @@ impl Control {
             media_out[..len].copy_from_slice(&frame[4..]);
             TcpEvent::Media(len)
         } else {
-            TcpEvent::Control(ControlMessage::decode(frame)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?)
+            TcpEvent::Control(
+                ControlMessage::decode(frame)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
+            )
         };
         self.pending.drain(..len + 4);
         Ok(Some(event))
@@ -262,9 +298,11 @@ impl Control {
                 t2_us: now,
                 t3_us: now_us(self.origin),
             }),
-            ControlMessage::ClockSyncResp { t1_us, t2_us, t3_us }
-                if self.sync_sent == Some(t1_us) =>
-            {
+            ControlMessage::ClockSyncResp {
+                t1_us,
+                t2_us,
+                t3_us,
+            } if self.sync_sent == Some(t1_us) => {
                 self.sync_sent = None;
                 self.clock.observe(t1_us, t2_us, t3_us, now);
                 Ok(())
@@ -283,10 +321,16 @@ pub(crate) fn read_noise(
     message: ControlMessage,
 ) -> io::Result<Vec<u8>> {
     let ControlMessage::NoiseHandshake { step, payload_b64 } = message else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "expected Noise handshake"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected Noise handshake",
+        ));
     };
     if step != expected_step {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected Noise handshake step"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected Noise handshake step",
+        ));
     }
     let payload = STANDARD.decode(payload_b64).map_err(io::Error::other)?;
     handshake.read_message(&payload).map_err(io::Error::other)

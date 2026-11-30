@@ -26,6 +26,7 @@ function Get-BindingHashes {
 
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
+    Invoke-Check cargo @('fmt', '--all', '--check')
     Invoke-Check cargo @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')
     Invoke-Check cargo @('test', '--workspace')
 

@@ -1,7 +1,8 @@
 use driftless_engine::{
-    is_sender_connect_failure, AppSettings, AwaitingPairNotice, Engine, EngineState, MediaTransport, MultiDevicePolicy,
-    PairedPeerNotice, PendingPairNotice, ReceiverConfig, RedundancyMode, SampleFormat,
-    SenderCaptureMode, SenderConfig, PAIR_CONFIRM_TIMEOUT, PAIR_REJECT_COOLDOWN,
+    is_sender_connect_failure, AppSettings, AwaitingPairNotice, Engine, EngineState,
+    MediaTransport, MultiDevicePolicy, PairedPeerNotice, PendingPairNotice, ReceiverConfig,
+    RedundancyMode, SampleFormat, SenderCaptureMode, SenderConfig, PAIR_CONFIRM_TIMEOUT,
+    PAIR_REJECT_COOLDOWN,
 };
 use std::net::{Ipv4Addr, ToSocketAddrs};
 
@@ -70,6 +71,7 @@ pub struct FfiUsbDevice {
     pub serial: String,
     pub model: String,
     pub state: String,
+    pub known_name: Option<String>,
     /// IPv4 addresses the device reports for itself; match them against a discovered
     /// receiver's host to know the USB device and the LAN receiver are the same machine.
     pub lan_ips: Vec<String>,
@@ -133,41 +135,47 @@ pub fn get_settings() -> FfiAppSettings {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn save_settings(settings: FfiAppSettings) -> Result<(), String> {
-    Engine::global().save_settings(AppSettings {
-        device_name: settings.device_name,
-        auto_connect_trusted: settings.auto_connect_trusted,
-        auto_start_receiver_on_launch: settings.auto_start_receiver_on_launch,
-        auto_reconnect: settings.auto_reconnect,
-        mute_local_on_stream: settings.mute_local_on_stream,
-        close_to_tray: settings.close_to_tray,
-        launch_at_startup: settings.launch_at_startup,
-        pause_on_noisy: settings.pause_on_noisy,
-        preferred_peer_pubkey: settings.preferred_peer_pubkey,
-        multi_device_policy: MultiDevicePolicy::from_str_lossy(&settings.multi_device_policy)?,
-        receiver_port: settings.receiver_port,
-        target_buffer_ms: settings.target_buffer_ms,
-        adaptive_jitter: settings.adaptive_jitter,
-        try_exclusive: settings.try_exclusive,
-        capture_mode: settings.capture_mode,
-        selected_device_id: settings.selected_device_id,
-        sample_format: settings.sample_format,
-        redundancy_mode: settings.redundancy_mode,
-        theme_mode: settings.theme_mode,
-        use_system_accent: settings.use_system_accent,
-        seed_color_argb: settings.seed_color_argb,
-        color_style: settings.color_style,
-        liquid_glass_quality: settings.liquid_glass_quality,
-    }).map_err(|error| error.to_string())
+    Engine::global()
+        .save_settings(AppSettings {
+            device_name: settings.device_name,
+            auto_connect_trusted: settings.auto_connect_trusted,
+            auto_start_receiver_on_launch: settings.auto_start_receiver_on_launch,
+            auto_reconnect: settings.auto_reconnect,
+            mute_local_on_stream: settings.mute_local_on_stream,
+            close_to_tray: settings.close_to_tray,
+            launch_at_startup: settings.launch_at_startup,
+            pause_on_noisy: settings.pause_on_noisy,
+            preferred_peer_pubkey: settings.preferred_peer_pubkey,
+            multi_device_policy: MultiDevicePolicy::from_str_lossy(&settings.multi_device_policy)?,
+            receiver_port: settings.receiver_port,
+            target_buffer_ms: settings.target_buffer_ms,
+            adaptive_jitter: settings.adaptive_jitter,
+            try_exclusive: settings.try_exclusive,
+            capture_mode: settings.capture_mode,
+            selected_device_id: settings.selected_device_id,
+            sample_format: settings.sample_format,
+            redundancy_mode: settings.redundancy_mode,
+            theme_mode: settings.theme_mode,
+            use_system_accent: settings.use_system_accent,
+            seed_color_argb: settings.seed_color_argb,
+            color_style: settings.color_style,
+            liquid_glass_quality: settings.liquid_glass_quality,
+        })
+        .map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_close_to_tray(enabled: bool) -> Result<(), String> {
-    Engine::global().set_close_to_tray(enabled).map_err(|error| error.to_string())
+    Engine::global()
+        .set_close_to_tray(enabled)
+        .map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_launch_at_startup(enabled: bool) -> Result<(), String> {
-    Engine::global().set_launch_at_startup(enabled).map_err(|error| error.to_string())
+    Engine::global()
+        .set_launch_at_startup(enabled)
+        .map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -177,18 +185,23 @@ pub fn is_launch_at_startup_enabled() -> bool {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_preferred_peer(pubkey_b64: Option<String>) -> Result<(), String> {
-    Engine::global().set_preferred_peer(pubkey_b64).map_err(|error| error.to_string())
+    Engine::global()
+        .set_preferred_peer(pubkey_b64)
+        .map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_multi_device_policy(policy: String) -> Result<(), String> {
-    Engine::global().set_multi_device_policy(MultiDevicePolicy::from_str_lossy(&policy)?)
+    Engine::global()
+        .set_multi_device_policy(MultiDevicePolicy::from_str_lossy(&policy)?)
         .map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_device_name(name: String) -> Result<(), String> {
-    Engine::global().set_device_name(name).map_err(|error| error.to_string())
+    Engine::global()
+        .set_device_name(name)
+        .map_err(|error| error.to_string())
 }
 
 pub struct FfiDiscoveredReceiver {
@@ -238,7 +251,10 @@ pub struct FfiAwaitingPair {
 
 impl From<AwaitingPairNotice> for FfiAwaitingPair {
     fn from(notice: AwaitingPairNotice) -> Self {
-        Self { name: notice.name, sas_code: notice.sas_code }
+        Self {
+            name: notice.name,
+            sas_code: notice.sas_code,
+        }
     }
 }
 
@@ -354,24 +370,32 @@ pub fn get_snapshot() -> FfiEngineSnapshot {
 
 pub fn list_render_endpoints() -> Result<Vec<FfiAudioEndpoint>, String> {
     Engine::global().list_render_endpoints().map(|endpoints| {
-        endpoints.into_iter().map(|endpoint| FfiAudioEndpoint {
-            device_id: endpoint.device_id,
-            name: endpoint.name,
-            is_default: endpoint.is_default,
-            sample_rate: endpoint.sample_rate,
-            channels: endpoint.channels,
-        }).collect()
+        endpoints
+            .into_iter()
+            .map(|endpoint| FfiAudioEndpoint {
+                device_id: endpoint.device_id,
+                name: endpoint.name,
+                is_default: endpoint.is_default,
+                sample_rate: endpoint.sample_rate,
+                channels: endpoint.channels,
+            })
+            .collect()
     })
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn list_usb_devices() -> Vec<FfiUsbDevice> {
-    Engine::global().list_usb_devices().into_iter().map(|device| FfiUsbDevice {
-        serial: device.serial,
-        model: device.model,
-        state: device.state,
-        lan_ips: device.lan_ips,
-    }).collect()
+    Engine::global()
+        .list_usb_devices()
+        .into_iter()
+        .map(|device| FfiUsbDevice {
+            serial: device.serial,
+            model: device.model,
+            state: device.state,
+            known_name: device.known_name,
+            lan_ips: device.lan_ips,
+        })
+        .collect()
 }
 
 fn parse_sample_format(sample_format: &str) -> Result<SampleFormat, String> {
@@ -383,17 +407,30 @@ fn parse_sample_format(sample_format: &str) -> Result<SampleFormat, String> {
     }
 }
 
-fn parse_capture_mode(capture_mode: &str, device_id: Option<String>) -> Result<SenderCaptureMode, String> {
+fn parse_capture_mode(
+    capture_mode: &str,
+    device_id: Option<String>,
+) -> Result<SenderCaptureMode, String> {
     match capture_mode {
         "process_loopback" => Ok(SenderCaptureMode::ProcessLoopback),
-        "endpoint_loopback" => Ok(SenderCaptureMode::EndpointLoopback { device_id, shrink_period: true }),
-        "test_tone" => Ok(SenderCaptureMode::TestTone { freq_hz: 440.0, sample_rate: 48_000 }),
+        "endpoint_loopback" => Ok(SenderCaptureMode::EndpointLoopback {
+            device_id,
+            shrink_period: true,
+        }),
+        "test_tone" => Ok(SenderCaptureMode::TestTone {
+            freq_hz: 440.0,
+            sample_rate: 48_000,
+        }),
         _ => Err(format!("unknown capture mode: {capture_mode}")),
     }
 }
 
 fn normalize_pairing_value(value: Option<String>) -> Option<String> {
-    value.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned)
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 pub fn start_audio_sender(
@@ -416,9 +453,13 @@ pub fn start_audio_sender(
     };
     let expected_peer_pubkey_b64 = normalize_pairing_value(expected_peer_pubkey_b64);
     let capture_mode = parse_capture_mode(&capture_mode, device_id)?;
-    let host = target_host.strip_prefix('[').and_then(|host| host.strip_suffix(']'))
+    let host = target_host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
         .unwrap_or(&target_host);
-    let addresses = (host, port).to_socket_addrs().map_err(|error| error.to_string())?;
+    let addresses = (host, port)
+        .to_socket_addrs()
+        .map_err(|error| error.to_string())?;
     let mut last_error = None;
     for target_addr in addresses {
         match engine.start_audio_sender(SenderConfig {
@@ -440,7 +481,10 @@ pub fn start_audio_sender(
             Err(error) => return Err(error.to_string()),
         }
     }
-    Err(last_error.map_or_else(|| format!("no address found for {target_host}"), |error| error.to_string()))
+    Err(last_error.map_or_else(
+        || format!("no address found for {target_host}"),
+        |error| error.to_string(),
+    ))
 }
 
 pub fn start_usb_audio_sender(
@@ -453,18 +497,20 @@ pub fn start_usb_audio_sender(
 ) -> Result<(), String> {
     let engine = Engine::global();
     let settings = engine.settings();
-    engine.start_audio_sender(SenderConfig {
-        target_addr: (Ipv4Addr::LOCALHOST, remote_port).into(),
-        media_transport: MediaTransport::TcpFramed,
-        usb_serial: Some(serial),
-        capture_mode: parse_capture_mode(&capture_mode, device_id)?,
-        sample_format: parse_sample_format(&sample_format)?,
-        encrypted: true,
-        expected_peer_pubkey_b64: normalize_pairing_value(expected_peer_pubkey_b64),
-        redundancy_mode: RedundancyMode::Off,
-        auto_reconnect: settings.auto_reconnect,
-        mute_local_on_stream: settings.mute_local_on_stream,
-    }).map_err(|error| error.to_string())
+    engine
+        .start_audio_sender(SenderConfig {
+            target_addr: (Ipv4Addr::LOCALHOST, remote_port).into(),
+            media_transport: MediaTransport::TcpFramed,
+            usb_serial: Some(serial),
+            capture_mode: parse_capture_mode(&capture_mode, device_id)?,
+            sample_format: parse_sample_format(&sample_format)?,
+            encrypted: true,
+            expected_peer_pubkey_b64: normalize_pairing_value(expected_peer_pubkey_b64),
+            redundancy_mode: RedundancyMode::Off,
+            auto_reconnect: settings.auto_reconnect,
+            mute_local_on_stream: settings.mute_local_on_stream,
+        })
+        .map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -474,17 +520,20 @@ pub fn start_audio_receiver(
     try_exclusive: bool,
     adaptive_jitter: bool,
 ) -> Result<String, String> {
-    Engine::global().start_audio_receiver(ReceiverConfig {
-        port,
-        target_buffer_ms,
-        try_exclusive,
-        headless_sink_rate: None,
-        adaptive_jitter,
-        allow_unencrypted: false,
-        enable_mdns: true,
-        pair_confirm_timeout: PAIR_CONFIRM_TIMEOUT,
-        pair_reject_cooldown: PAIR_REJECT_COOLDOWN,
-    }).map(|address| address.to_string()).map_err(|error| error.to_string())
+    Engine::global()
+        .start_audio_receiver(ReceiverConfig {
+            port,
+            target_buffer_ms,
+            try_exclusive,
+            headless_sink_rate: None,
+            adaptive_jitter,
+            allow_unencrypted: false,
+            enable_mdns: true,
+            pair_confirm_timeout: PAIR_CONFIRM_TIMEOUT,
+            pair_reject_cooldown: PAIR_REJECT_COOLDOWN,
+        })
+        .map(|address| address.to_string())
+        .map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -519,12 +568,16 @@ pub fn revoke_trusted_peer(pubkey_b64: String) -> bool {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn start_discovery() -> Result<(), String> {
-    Engine::global().start_discovery().map_err(|error| error.to_string())
+    Engine::global()
+        .start_discovery()
+        .map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn refresh_discovery() -> Result<(), String> {
-    Engine::global().refresh_discovery().map_err(|error| error.to_string())
+    Engine::global()
+        .refresh_discovery()
+        .map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -551,7 +604,9 @@ pub fn init_windows_tray() -> Result<(), String> {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_target_buffer_ms(target_buffer_ms: f64) -> Result<(), String> {
-    Engine::global().set_target_buffer_ms(target_buffer_ms).map_err(|error| error.to_string())
+    Engine::global()
+        .set_target_buffer_ms(target_buffer_ms)
+        .map_err(|error| error.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]

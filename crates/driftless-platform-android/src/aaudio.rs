@@ -65,7 +65,8 @@ pub fn probe_aaudio_output(
         buffer_size_in_frames: stream.buffer_size_in_frames(),
         buffer_capacity_in_frames: stream.buffer_capacity_in_frames(),
         device_id: stream.device_id(),
-        estimated_output_latency_ms: estimate_output_latency_us(&stream).map(|us| us as f64 / 1000.0),
+        estimated_output_latency_ms: estimate_output_latency_us(&stream)
+            .map(|us| us as f64 / 1000.0),
         error: None,
     };
     let stop_result = stop_stream(&stream);
@@ -83,15 +84,17 @@ pub(crate) fn set_buffer_size_frames(
     stream: &AudioStream,
     requested: i32,
 ) -> Result<i32, AudioError> {
-    stream.set_buffer_size_in_frames(requested).or_else(|error| {
-        let code = i32::from(error);
-        // AAudio returns the actual frame count on success. ndk 0.9 treats it as an error.
-        if code >= 0 {
-            Ok(code)
-        } else {
-            Err(error)
-        }
-    })
+    stream
+        .set_buffer_size_in_frames(requested)
+        .or_else(|error| {
+            let code = i32::from(error);
+            // AAudio returns the actual frame count on success. ndk 0.9 treats it as an error.
+            if code >= 0 {
+                Ok(code)
+            } else {
+                Err(error)
+            }
+        })
 }
 
 pub(crate) fn audio_error(error: AudioError) -> String {

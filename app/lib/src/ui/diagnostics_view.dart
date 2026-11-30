@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -22,7 +21,6 @@ class DiagnosticsView extends StatelessWidget {
     super.key,
     required this.snapshot,
     required this.instanceId,
-    required this.jniId,
     required this.localIps,
     required this.networkError,
     required this.probeTryExclusive,
@@ -39,7 +37,6 @@ class DiagnosticsView extends StatelessWidget {
 
   final FfiEngineSnapshot snapshot;
   final BigInt instanceId;
-  final int? jniId;
   final List<String> localIps;
   final String? networkError;
   final bool probeTryExclusive;
@@ -85,8 +82,6 @@ class DiagnosticsView extends StatelessWidget {
     final orderedIps = DriftlessFormat.orderLocalIps(localIps);
     final probeOutput = _formattedProbeOutput;
 
-    final jniMatched =
-        jniId != null && BigInt.from(jniId!).toUnsigned(64) == instanceId;
     final routeName = snapshot.audioRouteName;
     final routeText = routeName != null && routeName.isNotEmpty
         ? (snapshot.isBluetoothRoute ? '$routeName (蓝牙)' : routeName)
@@ -122,18 +117,6 @@ class DiagnosticsView extends StatelessWidget {
         valueColor: snapshot.encrypted ? cs.success : null,
       ),
       KeyValueRow(label: 'FRB 单例', value: instanceId.toString(), mono: true),
-      if (Platform.isAndroid)
-        KeyValueRow(
-          label: 'JNI 单例',
-          value: jniId?.toString() ?? '—',
-          mono: true,
-          trailing: jniId == null
-              ? null
-              : DriftlessChip(
-                  label: jniMatched ? '匹配' : '不匹配',
-                  tone: jniMatched ? ChipTone.success : ChipTone.error,
-                ),
-        ),
       KeyValueRow(
         label: '局域网 IP',
         value: orderedIps.isEmpty ? '—' : '',

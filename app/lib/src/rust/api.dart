@@ -688,6 +688,7 @@ class FfiUsbDevice {
   final String serial;
   final String model;
   final String state;
+  final String? knownName;
 
   /// IPv4 addresses the device reports for itself; match them against a discovered
   /// receiver's host to know the USB device and the LAN receiver are the same machine.
@@ -697,12 +698,17 @@ class FfiUsbDevice {
     required this.serial,
     required this.model,
     required this.state,
+    this.knownName,
     required this.lanIps,
   });
 
   @override
   int get hashCode =>
-      serial.hashCode ^ model.hashCode ^ state.hashCode ^ lanIps.hashCode;
+      serial.hashCode ^
+      model.hashCode ^
+      state.hashCode ^
+      knownName.hashCode ^
+      lanIps.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -712,5 +718,6 @@ class FfiUsbDevice {
           serial == other.serial &&
           model == other.model &&
           state == other.state &&
+          knownName == other.knownName &&
           lanIps == other.lanIps;
 }

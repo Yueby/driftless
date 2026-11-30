@@ -41,9 +41,10 @@ Flutter UI (flutter_rust_bridge 2.13.0)
 ```
 
 - The Kotlin `ForegroundService` runs independently of the Activity and holds the `WifiLock` and `MulticastLock`.
-- JNI initialization and reads: `nativeInitContext`, `nativeInitStorage`, `nativeGetInstanceId`, `nativeGetSnapshotJson`.
+- JNI initialization and reads: `nativeInitContext`, `nativeInitStorage`, `nativeGetSnapshotJson`.
 - JNI lifecycle and pairing: `nativeStartUdpProbe`, `nativeStartAudioReceiver`, `nativeStopEngine`, `nativeStopWithNotice`, `nativeRespondPairing`.
-- JNI receiver controls: `nativeSetScreenOff`, `nativeSetAudioRoute`, `nativeSetAdaptiveJitter`, `nativeSetPlaybackMuted`, `nativeSetTargetBufferMs`, `nativeShouldPauseOnNoisy`.
+- JNI receiver controls: `nativeSetScreenOff`, `nativeSetAudioRoute`, `nativeSetPlaybackMuted`, `nativeShouldPauseOnNoisy`.
+- Flutter reads the engine instance ID and changes the target buffer and adaptive jitter through FRB.
 - Flutter never owns audio streams and never depends on long-lived `StreamSink` pushes.
 
 ## 4. Wire Protocol v1 (Frozen Layout)
