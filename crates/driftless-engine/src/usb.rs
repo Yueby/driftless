@@ -279,6 +279,14 @@ fn read_forward_port(reader: &mut impl Read) -> io::Result<u16> {
 }
 
 fn adb_error(message: String) -> io::Error {
+    // adb answers a forward for a device that was just unplugged with an empty FAIL, which
+    // would otherwise be a fatal error with no text instead of a retryable disconnect.
+    if message.is_empty() {
+        return io::Error::new(
+            io::ErrorKind::NotConnected,
+            "USB 设备已断开，请检查数据线与 USB 调试",
+        );
+    }
     let kind = match message.as_str() {
         "device offline" | "no devices/emulators found" => io::ErrorKind::NotConnected,
         text if text.starts_with("device '") && text.ends_with("' not found") => {
@@ -458,6 +466,10 @@ mod tests {
             read_forward_port(&mut detached).unwrap_err().kind(),
             io::ErrorKind::NotConnected
         );
+        let mut unplugged = b"FAIL0000".as_slice();
+        let error = read_forward_port(&mut unplugged).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotConnected);
+        assert!(!error.to_string().is_empty());
         let mut offline = b"FAIL000Edevice offline".as_slice();
         assert_eq!(
             read_forward_port(&mut offline).unwrap_err().kind(),

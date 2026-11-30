@@ -289,6 +289,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   // adb only knows the hardware model; the name the user configured on the
   // receiver arrives with the handshake, so remember it per adb serial.
   final Map<String, String> _usbDeviceNames = {};
+  final Map<String, List<String>> _usbLanIps = {};
 
   // Shared pairing & trust state
   List<FfiTrustedPeer> _trustedPeers = [];
@@ -435,6 +436,42 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     }
   }
 
+  /// The trusted LAN receiver that is the same physical device as [serial], using the Wi-Fi
+  /// addresses adb reported while it was plugged in, then the name learned from the handshake.
+  FfiDiscoveredReceiver? _lanReceiverForUsb(String serial) {
+    final trusted = _discoveredReceivers.where((r) => r.trusted);
+    final ips = _usbLanIps[serial] ?? const <String>[];
+    for (final receiver in trusted) {
+      if (ips.contains(receiver.host)) return receiver;
+    }
+    final name = _usbDeviceNames[serial];
+    if (ips.isEmpty && name != null && name.isNotEmpty) {
+      for (final receiver in trusted) {
+        if (receiver.name == name) return receiver;
+      }
+    }
+    return null;
+  }
+
+  /// The authorized USB device that is the same physical device as [target], matched by the
+  /// Wi-Fi addresses adb reports, or by name when adb reports none.
+  FfiUsbDevice? _usbDeviceForLan(Lan target) {
+    final ready = _usbDevices.where((d) => d.state == 'device');
+    for (final device in ready) {
+      // The tablet may report no address while Wi-Fi is down, so also use the last known ones.
+      final ips = {...device.lanIps, ...?_usbLanIps[device.serial]};
+      if (ips.contains(target.host)) return device;
+    }
+    for (final device in ready) {
+      if (device.lanIps.isEmpty &&
+          !_usbLanIps.containsKey(device.serial) &&
+          _usbDeviceNames[device.serial] == target.name) {
+        return device;
+      }
+    }
+    return null;
+  }
+
   bool _refreshUsbDevices({bool notify = true}) {
     if (_isAndroid) return false;
     try {
@@ -445,6 +482,8 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           usb: true,
           id: device.serial,
         ), () => _discoveryOrder.length);
+        // Kept after unplugging so a dropped USB stream can find the same device on Wi-Fi.
+        if (device.lanIps.isNotEmpty) _usbLanIps[device.serial] = device.lanIps;
         // Names the engine remembered from earlier USB sessions; a live name
         // learned from the current handshake always wins.
         final known = device.knownName?.trim();
@@ -516,6 +555,48 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         _reportStreamError(
           'USB 连接「${target.name}」已中断：${next.lastError ?? '请检查数据线与 USB 调试。'}',
           level: BannerLevel.warning,
+        );
+      }
+    }
+
+    // The cable was pulled and USB did not come back within a couple of retries: continue over
+    // Wi-Fi if the same, trusted device is on the LAN. Otherwise the engine keeps retrying USB.
+    final droppedUsbSerial = _activeUsbSerial;
+    if (droppedUsbSerial != null &&
+        next.state == 'Reconnecting' &&
+        next.reconnectAttempt >= 2 &&
+        !_streamBusy) {
+      final fallback = _lanReceiverForUsb(droppedUsbSerial);
+      if (fallback != null) {
+        _showBanner(
+          'USB 已断开，已切换到无线连接「${fallback.name}」',
+          level: BannerLevel.info,
+        );
+        unawaited(_startSender(Lan.fromReceiver(fallback)));
+      }
+    }
+
+    // The reverse: Wi-Fi dropped while the same device is plugged in over USB.
+    final lastTarget = _lastTarget;
+    if (lastTarget is Lan &&
+        droppedUsbSerial == null &&
+        next.state == 'Reconnecting' &&
+        next.reconnectAttempt >= 1 &&
+        !_streamBusy) {
+      final cable = _usbDeviceForLan(lastTarget);
+      if (cable != null) {
+        _showBanner(
+          '无线连接已中断，已切换到有线连接「${lastTarget.name}」',
+          level: BannerLevel.info,
+        );
+        unawaited(
+          _startSender(
+            Usb(
+              serial: cable.serial,
+              port: lastTarget.port,
+              name: _usbDeviceNames[cable.serial] ?? lastTarget.name,
+            ),
+          ),
         );
       }
     }
