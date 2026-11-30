@@ -61,6 +61,11 @@ pub enum WinTrayAction {
 }
 
 #[cfg(target_os = "windows")]
+mod process;
+#[cfg(target_os = "windows")]
+pub use process::raise_adb_server_priority;
+
+#[cfg(target_os = "windows")]
 mod qos;
 #[cfg(target_os = "windows")]
 pub use qos::WinQosFlow;

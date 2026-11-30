@@ -559,6 +559,11 @@ fn run_session(
         .as_deref()
         .map(|serial| UsbForwardGuard::open(serial, config.target_addr.port()))
         .transpose()?;
+    // The adb server relays all USB audio; a starved relay shows up as arrival gaps on the tablet.
+    #[cfg(target_os = "windows")]
+    if usb_guard.is_some() {
+        driftless_platform_win::raise_adb_server_priority();
+    }
     let peer = usb_guard
         .as_ref()
         .map_or(config.target_addr, UsbForwardGuard::local_addr);
