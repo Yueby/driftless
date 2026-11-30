@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.driftless" "\0"
-            VALUE "FileDescription", "driftless" "\0"
+            VALUE "FileDescription", "Driftless" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "driftless" "\0"
+            VALUE "InternalName", "Driftless" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.driftless. All rights reserved." "\0"
-            VALUE "OriginalFilename", "driftless.exe" "\0"
-            VALUE "ProductName", "driftless" "\0"
+            VALUE "OriginalFilename", "Driftless.exe" "\0"
+            VALUE "ProductName", "Driftless" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

@@ -103,8 +103,8 @@ mod tests {
     #[test]
     fn quotes_executable_and_appends_minimized_flag() {
         assert_eq!(
-            startup_command(Path::new(r"C:\Program Files\Driftless\driftless.exe")),
-            r#""C:\Program Files\Driftless\driftless.exe" --minimized"#,
+            startup_command(Path::new(r"C:\Program Files\Driftless\Driftless.exe")),
+            r#""C:\Program Files\Driftless\Driftless.exe" --minimized"#,
         );
     }
 
