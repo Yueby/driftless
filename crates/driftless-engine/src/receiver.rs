@@ -1,4 +1,5 @@
 use crate::discovery::MdnsAdvertiser;
+use crate::latency_trace::{LatencyTrace, PacketSample, StateSample, TraceConfig};
 use crate::pairing::{read_pair_request, record_incoming_pair, PairingGate, PendingPairNotice};
 use crate::transport::{
     bind_tcp, canonical_ip, now_us, set_format, stopped, Control, TcpEvent, Worker,
@@ -6,7 +7,7 @@ use crate::transport::{
 };
 use crate::trust::TrustStore;
 use crate::udp_probe::bind_udp;
-use crate::{EngineState, JitterSettings, MultiDevicePolicy, Status};
+use crate::{EngineState, JitterSettings, LatencyBreakdown, MultiDevicePolicy, Status};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use driftless_core::crypto::{MediaCipher, MEDIA_KEY_LEN};
 use driftless_core::dsp::{AudioResampler, OutputSafety};
@@ -112,6 +113,8 @@ struct Session {
     adaptive_jitter_ms: f64,
     prepared: Option<Dsp>,
     rtt_ms: f64,
+    sender_latency_ms: f64,
+    trace: Arc<Mutex<LatencyTrace>>,
 }
 
 struct AuthenticatedPeer {
@@ -398,7 +401,7 @@ fn run(
             status.snapshot.peer_name = None;
             status.snapshot.adaptive_target_ms = 0.0;
             status.snapshot.buffer_level_ms = 0.0;
-            status.snapshot.estimated_e2e_latency_ms = 0.0;
+            status.snapshot.set_latency(LatencyBreakdown::default());
         }
     }
     drop(sessions.handover_rx);
@@ -582,6 +585,15 @@ fn control_session(
                                     media: udp_media,
                                 })
                                 .map_err(|_| io::Error::other("UDP session queue is full"))?;
+                            let trace = Arc::new(Mutex::new(LatencyTrace::new(TraceConfig {
+                                format,
+                                transport: media_transport,
+                                output_rate: output.rate,
+                                output_burst: output.burst,
+                                base_target_ms,
+                                adaptive: adaptive_enabled,
+                                screen_off: adaptive.is_screen_off(),
+                            })));
                             let next = Session {
                                 revision,
                                 format,
@@ -599,12 +611,15 @@ fn control_session(
                                 adaptive_jitter_ms: 0.0,
                                 prepared: Some(prepared),
                                 rtt_ms: control.rtt_ms(),
+                                sender_latency_ms: 0.0,
+                                trace: Arc::clone(&trace),
                             };
                             let mut session = receiver.session.lock().unwrap();
                             *session = Some(next);
                             receiver.active_revision.store(revision, Ordering::Release);
                             let mut status = receiver.status.write().unwrap();
                             status.reset(EngineState::ReceivingStreaming, "Receiver");
+                            status.latency_trace = Some(trace);
                             status.snapshot.playback_muted =
                                 receiver.playback_muted.load(Ordering::Relaxed);
                             status.snapshot.bind_addr = Some(receiver.bind_addr.to_string());
@@ -643,11 +658,23 @@ fn control_session(
                 ControlMessage::Hello { .. }
                 | ControlMessage::FormatNegotiate { .. }
                 | ControlMessage::NoiseHandshake { .. } => break,
-                other => control.handle_clock(&other)?,
+                other => {
+                    if let ControlMessage::ClockSyncReq {
+                        sender_latency_ms, ..
+                    } = other
+                    {
+                        if let Some(session) = receiver.session.lock().unwrap().as_mut() {
+                            session.sender_latency_ms = sender_latency_ms
+                                .filter(|ms| ms.is_finite() && *ms >= 0.0)
+                                .unwrap_or_default();
+                        }
+                    }
+                    control.handle_clock(&other)?;
+                }
             }
         }
         if negotiated {
-            control.sync()?;
+            control.sync(None)?;
         }
         if negotiated && Instant::now() >= next_telemetry {
             if let Some(session) = receiver.session.lock().unwrap().as_mut() {
@@ -668,6 +695,7 @@ fn control_session(
                     estimated_e2e_latency_ms: s.estimated_e2e_latency_ms,
                     redundancy_recovered: s.redundancy_recovered,
                     adaptive_target_ms: s.adaptive_target_ms,
+                    latency: Some(s.latency()),
                 }
             };
             control.send(telemetry)?;
@@ -1073,6 +1101,7 @@ fn run_dsp(
         let (revision, changed) = {
             let mut session = receiver.session.lock().unwrap();
             if let Some(session) = session.as_mut() {
+                let mut trace = session.trace.lock().unwrap();
                 for packets in &mut packet_queues {
                     for _ in 0..packets.slots() {
                         let packet = packets.pop().expect("single-consumer packet queue");
@@ -1080,12 +1109,12 @@ fn run_dsp(
                             continue;
                         }
                         let payload = &packet.payload[..usize::from(packet.header.payload_len)];
-                        if session
-                            .jitter
-                            .push_packet(&packet.header, payload, packet.arrival_us)
-                            == PushResult::Accepted
-                            && packet.header.flags & flags::DUPLICATE == 0
-                        {
+                        let accepted =
+                            session
+                                .jitter
+                                .push_packet(&packet.header, payload, packet.arrival_us)
+                                == PushResult::Accepted;
+                        let jitter_us = if accepted && packet.header.flags & flags::DUPLICATE == 0 {
                             session
                                 .drift
                                 .observe_packet(packet.header.sample_counter, packet.arrival_us);
@@ -1093,10 +1122,18 @@ fn run_dsp(
                                 &packet.header,
                                 packet.arrival_us,
                                 session.media_transport,
-                            );
-                        }
+                            )
+                        } else {
+                            None
+                        };
+                        trace.record_packet(PacketSample {
+                            arrival_us: packet.arrival_us,
+                            header: packet.header,
+                            jitter_us,
+                        });
                     }
                 }
+                drop(trace);
                 if sink.queued_frames() == 0 {
                     if let Some(mut dsp) = session.prepared.take() {
                         sink.set_playing(false);
@@ -1292,17 +1329,30 @@ fn publish(receiver: &Receiver, sink: &Sink, dsp: Option<&Dsp>, underrun_baselin
         snapshot.underruns =
             session.jitter.underruns() + sink.underruns().saturating_sub(underrun_baseline);
         snapshot.overruns = session.jitter.overruns();
-        snapshot.buffer_level_ms =
-            session.jitter.buffered_ms() + frame_ms(sink.queued_frames(), sink.info.rate);
+        let jitter_buffer_ms = session.jitter.buffered_ms();
+        let sink_queue_ms = frame_ms(sink.queued_frames(), sink.info.rate);
+        snapshot.buffer_level_ms = jitter_buffer_ms + sink_queue_ms;
         snapshot.drift_ppm = session.drift.drift_ppm();
         snapshot.rtt_ms = session.rtt_ms;
         let delay = dsp
             .filter(|dsp| dsp.revision == session.revision)
             .map_or(0, |dsp| dsp.resampler.output_delay_frames());
-        snapshot.estimated_e2e_latency_ms = snapshot.rtt_ms / 2.0
-            + snapshot.buffer_level_ms
-            + frame_ms(delay, sink.info.rate)
-            + snapshot.output_latency_ms;
+        snapshot.set_latency(LatencyBreakdown {
+            wire_ms: snapshot.rtt_ms / 2.0,
+            jitter_buffer_ms,
+            sink_queue_ms,
+            resampler_ms: frame_ms(delay, sink.info.rate),
+            output_ms: snapshot.output_latency_ms,
+            sender_ms: session.sender_latency_ms,
+        });
+        session.trace.lock().unwrap().record_state(StateSample {
+            time_us: now_us(receiver.origin),
+            target_ms: session.applied_target_ms,
+            jitter_buffer_ms,
+            sink_queue_ms,
+            underruns: snapshot.underruns,
+            p99_ms: session.adaptive_jitter_ms,
+        });
     }
 }
 

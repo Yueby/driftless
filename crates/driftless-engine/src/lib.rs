@@ -1,4 +1,5 @@
 mod discovery;
+mod latency_trace;
 mod pairing;
 mod receiver;
 mod sender;
@@ -22,6 +23,7 @@ pub use trust::TrustedPeer;
 pub use usb::UsbDevice;
 
 use discovery::MdnsBrowser;
+use driftless_core::protocol::LatencyBreakdown;
 use driftless_core::stats::JitterReport;
 use serde::{Deserialize, Serialize};
 use settings::SettingsStore;
@@ -82,6 +84,12 @@ pub struct EngineSnapshot {
     pub rtt_ms: f64,
     pub output_latency_ms: f64,
     pub estimated_e2e_latency_ms: f64,
+    pub lat_wire_ms: f64,
+    pub lat_jitter_buffer_ms: f64,
+    pub lat_sink_queue_ms: f64,
+    pub lat_resampler_ms: f64,
+    pub lat_output_ms: f64,
+    pub lat_sender_ms: f64,
     pub underruns: u64,
     pub overruns: u64,
     pub packets_sent: u64,
@@ -143,6 +151,12 @@ impl Default for EngineSnapshot {
             rtt_ms: 0.0,
             output_latency_ms: 0.0,
             estimated_e2e_latency_ms: 0.0,
+            lat_wire_ms: 0.0,
+            lat_jitter_buffer_ms: 0.0,
+            lat_sink_queue_ms: 0.0,
+            lat_resampler_ms: 0.0,
+            lat_output_ms: 0.0,
+            lat_sender_ms: 0.0,
             underruns: 0,
             overruns: 0,
             packets_sent: 0,
@@ -172,6 +186,29 @@ impl Default for EngineSnapshot {
     }
 }
 
+impl EngineSnapshot {
+    fn set_latency(&mut self, latency: LatencyBreakdown) {
+        self.lat_wire_ms = latency.wire_ms;
+        self.lat_jitter_buffer_ms = latency.jitter_buffer_ms;
+        self.lat_sink_queue_ms = latency.sink_queue_ms;
+        self.lat_resampler_ms = latency.resampler_ms;
+        self.lat_output_ms = latency.output_ms;
+        self.lat_sender_ms = latency.sender_ms;
+        self.estimated_e2e_latency_ms = latency.total_ms();
+    }
+
+    fn latency(&self) -> LatencyBreakdown {
+        LatencyBreakdown {
+            wire_ms: self.lat_wire_ms,
+            jitter_buffer_ms: self.lat_jitter_buffer_ms,
+            sink_queue_ms: self.lat_sink_queue_ms,
+            resampler_ms: self.lat_resampler_ms,
+            output_ms: self.lat_output_ms,
+            sender_ms: self.lat_sender_ms,
+        }
+    }
+}
+
 pub struct AudioEndpointSummary {
     pub device_id: String,
     pub name: String,
@@ -185,6 +222,7 @@ struct Status {
     receiver_peer_pubkey_b64: Option<String>,
     pair_confirmation: pairing::PairConfirmation,
     udp_report: JitterReport,
+    latency_trace: Option<Arc<Mutex<latency_trace::LatencyTrace>>>,
     #[cfg(target_os = "windows")]
     tray: Option<driftless_platform_win::WinTrayHandle>,
 }
@@ -284,6 +322,7 @@ pub struct Engine {
     browser: Mutex<Option<MdnsBrowser>>,
     jitter: Arc<JitterSettings>,
     playback_muted: Arc<AtomicBool>,
+    trace_export: Mutex<()>,
 }
 
 enum EngineWorker {
@@ -348,6 +387,7 @@ impl Engine {
             pair_confirmation: pairing::PairConfirmation::default(),
             receiver_peer_pubkey_b64: None,
             udp_report: JitterReport::default(),
+            latency_trace: None,
             #[cfg(target_os = "windows")]
             tray: None,
         };
@@ -366,6 +406,7 @@ impl Engine {
                 ..JitterSettings::default()
             }),
             playback_muted: Arc::new(AtomicBool::new(false)),
+            trace_export: Mutex::new(()),
         }
     }
 
@@ -375,6 +416,31 @@ impl Engine {
 
     pub fn snapshot(&self) -> EngineSnapshot {
         self.status.read().unwrap().snapshot.clone()
+    }
+
+    pub fn export_latency_trace(&self, path: Option<PathBuf>) -> io::Result<PathBuf> {
+        let _export = self.trace_export.lock().unwrap();
+        let trace = self
+            .status
+            .read()
+            .unwrap()
+            .latency_trace
+            .clone()
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "no receiver latency trace is available",
+                )
+            })?;
+        // Copy under the trace lock, then format and write without blocking DSP.
+        let trace = trace.lock().unwrap().clone();
+        let trace_dir = self
+            .trust
+            .lock()
+            .unwrap()
+            .storage_dir()
+            .map(|dir| dir.join("traces"));
+        trace.export(path, trace_dir.as_deref())
     }
 
     pub fn configure_storage(&self, dir: PathBuf, device_name: Option<String>) -> io::Result<()> {
@@ -840,15 +906,38 @@ mod streaming_tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn end_to_end_latency_is_the_sum_of_snapshot_components() {
+        let mut snapshot = EngineSnapshot::default();
+        snapshot.set_latency(LatencyBreakdown {
+            wire_ms: 3.0,
+            jitter_buffer_ms: 24.0,
+            sink_queue_ms: 8.0,
+            resampler_ms: 2.0,
+            output_ms: 5.0,
+            sender_ms: 7.0,
+        });
+        assert_eq!(snapshot.estimated_e2e_latency_ms, 49.0);
+        assert_eq!(
+            snapshot.estimated_e2e_latency_ms,
+            snapshot.lat_sender_ms
+                + snapshot.lat_wire_ms
+                + snapshot.lat_jitter_buffer_ms
+                + snapshot.lat_sink_queue_ms
+                + snapshot.lat_resampler_ms
+                + snapshot.lat_output_ms
+        );
+    }
+
     #[test]
     fn settings_persist_across_reload_and_update_identity_name() {
-        struct TempDir(PathBuf);
-        impl Drop for TempDir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-
         let receiver = Engine::new(1);
         let dir = TempDir(std::env::temp_dir().join(format!(
             "driftless-settings-{}-{}",
@@ -1062,6 +1151,52 @@ mod streaming_tests {
     }
 
     #[test]
+    fn exports_the_last_receiver_trace_and_prunes_older_managed_files() {
+        let receiver = Engine::new(1);
+        let sender = Engine::new(2);
+        let dir = TempDir(std::env::temp_dir().join(format!(
+            "driftless-traces-{}-{}",
+            std::process::id(),
+            receiver.snapshot().local_fingerprint,
+        )));
+        receiver.configure_storage(dir.0.clone(), None).unwrap();
+        assert_eq!(
+            receiver.export_latency_trace(None).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        trust_sender(&receiver, &sender);
+        let addr = start_headless(&receiver, 48_000, true);
+        sender
+            .start_audio_sender(test_tone(addr, None, RedundancyMode::Off))
+            .unwrap();
+        wait_for(&receiver, |snapshot| snapshot.packets_received > 100);
+        receiver.stop().unwrap();
+
+        let trace_dir = dir.0.join("traces");
+        std::fs::create_dir(&trace_dir).unwrap();
+        for stamp in 1..=5 {
+            std::fs::write(trace_dir.join(format!("latency-{stamp}.csv")), "").unwrap();
+        }
+        let path = receiver.export_latency_trace(None).unwrap();
+        assert_eq!(path.parent(), Some(trace_dir.as_path()));
+        assert!(!trace_dir.join("latency-1.csv").exists());
+        assert_eq!(std::fs::read_dir(&trace_dir).unwrap().count(), 5);
+
+        let csv = std::fs::read_to_string(path).unwrap();
+        let sections: Vec<_> = csv.lines().collect();
+        assert_eq!(sections[0], "driftless_latency_trace,1");
+        assert_eq!(sections[2], "48000,120,3,udp,48000,192,24,true,false");
+        assert!(sections[4].starts_with(|ch: char| ch.is_ascii_digit()));
+        assert!(sections[5]
+            .rsplit(',')
+            .next()
+            .is_some_and(|jitter| !jitter.is_empty()));
+        assert!(sections
+            .iter()
+            .any(|line| line.starts_with("time_us,adaptive_target_ms,")));
+    }
+
+    #[test]
     fn resamples_48_khz_to_44_1_khz() {
         exercise_stream(44_100);
     }
@@ -1088,7 +1223,9 @@ mod streaming_tests {
                 assert_encrypted(&sender, &receiver);
                 assert!(snapshot.rtt_ms >= 0.0, "{snapshot:?}");
                 assert!(snapshot.estimated_e2e_latency_ms > 0.0, "{snapshot:?}");
-                wait_for(&sender, |s| s.packets_sent > 150);
+                let remote = wait_for(&sender, |s| s.packets_sent > 150 && s.lat_sender_ms > 0.0);
+                assert_eq!(remote.estimated_e2e_latency_ms, remote.latency().total_ms());
+                assert!(receiver.snapshot().lat_sender_ms > 0.0);
                 break;
             }
             assert!(start.elapsed() < Duration::from_secs(5), "{snapshot:?}");

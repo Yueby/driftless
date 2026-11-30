@@ -169,22 +169,28 @@ impl Default for RecentJitter {
 }
 
 impl RecentJitter {
-    pub fn record(&mut self, header: &MediaHeader, rx_us: u64, transport: MediaTransport) {
+    /// Returns the unquantized jitter sample, if this packet contributes one.
+    pub fn record(
+        &mut self,
+        header: &MediaHeader,
+        rx_us: u64,
+        transport: MediaTransport,
+    ) -> Option<u64> {
         let tx_us = header.tx_timestamp_us;
         let current = (header.seq, tx_us, rx_us);
         let Some((last_seq, last_tx_us, last_rx_us)) = self.previous else {
             self.previous = Some(current);
-            return;
+            return None;
         };
         if header.seq.wrapping_sub(last_seq) as i32 <= 0 {
-            return;
+            return None;
         }
         let tcp = transport == MediaTransport::TcpFramed;
         let rx_delta = rx_us.saturating_sub(last_rx_us);
         // TCP frames drained together share a timestamp. Compare the starts of bursts
         // so the delivery gap and the sender's elapsed time cover the same packets.
         if tcp && rx_delta == 0 {
-            return;
+            return None;
         }
         self.previous = Some(current);
         let tx_delta = u64::from(tx_us.wrapping_sub(last_tx_us));
@@ -206,6 +212,7 @@ impl RecentJitter {
         }
         let bin = (jitter_us / JITTER_BIN_US).min((JITTER_BINS - 1) as u64) as usize;
         window.bins[bin] += 1;
+        Some(jitter_us)
     }
 
     pub fn sample_ms(&mut self, now_us: u64) -> f64 {

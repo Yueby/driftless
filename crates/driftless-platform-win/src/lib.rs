@@ -26,6 +26,7 @@ pub struct CaptureChunkMeta {
     pub silent: bool,
     pub discontinuity: bool,
     pub capture_timestamp_us: u64,
+    pub first_frame_at: Option<std::time::Instant>,
     pub rms_dbfs: f32,
     pub peak_dbfs: f32,
 }

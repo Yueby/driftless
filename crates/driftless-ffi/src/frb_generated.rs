@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1360270929;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1963919026;
 
 // Section: executor
 
@@ -73,6 +73,38 @@ fn wire__crate__api__engine_instance_id_impl(
                 let output_ok = Ok::<_, ()>(crate::api::engine_instance_id())?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__export_latency_trace_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "export_latency_trace",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::export_latency_trace()?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -1102,6 +1134,12 @@ impl SseDecode for crate::api::FfiEngineSnapshot {
         let mut var_rttMs = <f64>::sse_decode(deserializer);
         let mut var_outputLatencyMs = <f64>::sse_decode(deserializer);
         let mut var_estimatedE2ELatencyMs = <f64>::sse_decode(deserializer);
+        let mut var_latWireMs = <f64>::sse_decode(deserializer);
+        let mut var_latJitterBufferMs = <f64>::sse_decode(deserializer);
+        let mut var_latSinkQueueMs = <f64>::sse_decode(deserializer);
+        let mut var_latResamplerMs = <f64>::sse_decode(deserializer);
+        let mut var_latOutputMs = <f64>::sse_decode(deserializer);
+        let mut var_latSenderMs = <f64>::sse_decode(deserializer);
         let mut var_underruns = <u64>::sse_decode(deserializer);
         let mut var_overruns = <u64>::sse_decode(deserializer);
         let mut var_packetsSent = <u64>::sse_decode(deserializer);
@@ -1161,6 +1199,12 @@ impl SseDecode for crate::api::FfiEngineSnapshot {
             rtt_ms: var_rttMs,
             output_latency_ms: var_outputLatencyMs,
             estimated_e2e_latency_ms: var_estimatedE2ELatencyMs,
+            lat_wire_ms: var_latWireMs,
+            lat_jitter_buffer_ms: var_latJitterBufferMs,
+            lat_sink_queue_ms: var_latSinkQueueMs,
+            lat_resampler_ms: var_latResamplerMs,
+            lat_output_ms: var_latOutputMs,
+            lat_sender_ms: var_latSenderMs,
             underruns: var_underruns,
             overruns: var_overruns,
             packets_sent: var_packetsSent,
@@ -1444,12 +1488,13 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        2 => wire__crate__api__ffi_engine_snapshot_default_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__list_render_endpoints_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__run_audio_hardware_probe_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__start_audio_sender_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__start_usb_audio_sender_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__stop_engine_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__export_latency_trace_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__ffi_engine_snapshot_default_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__list_render_endpoints_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__run_audio_hardware_probe_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__start_audio_sender_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__start_usb_audio_sender_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__stop_engine_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1463,27 +1508,27 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__engine_instance_id_impl(ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__get_settings_impl(ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__get_snapshot_impl(ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__init_windows_tray_impl(ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__is_launch_at_startup_enabled_impl(ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__list_discovered_receivers_impl(ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__list_trusted_peers_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__list_usb_devices_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__refresh_discovery_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__respond_pairing_request_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__revoke_trusted_peer_impl(ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__save_settings_impl(ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__set_adaptive_jitter_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__set_close_to_tray_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__set_device_name_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__set_launch_at_startup_impl(ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__set_multi_device_policy_impl(ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__set_preferred_peer_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__set_target_buffer_ms_impl(ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__start_audio_receiver_impl(ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__start_discovery_impl(ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__start_udp_probe_receiver_impl(ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__get_settings_impl(ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__get_snapshot_impl(ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__init_windows_tray_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__is_launch_at_startup_enabled_impl(ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__list_discovered_receivers_impl(ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__list_trusted_peers_impl(ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__list_usb_devices_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__refresh_discovery_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__respond_pairing_request_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__revoke_trusted_peer_impl(ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__save_settings_impl(ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__set_adaptive_jitter_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__set_close_to_tray_impl(ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__set_device_name_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__set_launch_at_startup_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__set_multi_device_policy_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__set_preferred_peer_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__set_target_buffer_ms_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__start_audio_receiver_impl(ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__start_discovery_impl(ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__start_udp_probe_receiver_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1629,6 +1674,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::FfiEngineSnapshot {
             self.rtt_ms.into_into_dart().into_dart(),
             self.output_latency_ms.into_into_dart().into_dart(),
             self.estimated_e2e_latency_ms.into_into_dart().into_dart(),
+            self.lat_wire_ms.into_into_dart().into_dart(),
+            self.lat_jitter_buffer_ms.into_into_dart().into_dart(),
+            self.lat_sink_queue_ms.into_into_dart().into_dart(),
+            self.lat_resampler_ms.into_into_dart().into_dart(),
+            self.lat_output_ms.into_into_dart().into_dart(),
+            self.lat_sender_ms.into_into_dart().into_dart(),
             self.underruns.into_into_dart().into_dart(),
             self.overruns.into_into_dart().into_dart(),
             self.packets_sent.into_into_dart().into_dart(),
@@ -1873,6 +1924,12 @@ impl SseEncode for crate::api::FfiEngineSnapshot {
         <f64>::sse_encode(self.rtt_ms, serializer);
         <f64>::sse_encode(self.output_latency_ms, serializer);
         <f64>::sse_encode(self.estimated_e2e_latency_ms, serializer);
+        <f64>::sse_encode(self.lat_wire_ms, serializer);
+        <f64>::sse_encode(self.lat_jitter_buffer_ms, serializer);
+        <f64>::sse_encode(self.lat_sink_queue_ms, serializer);
+        <f64>::sse_encode(self.lat_resampler_ms, serializer);
+        <f64>::sse_encode(self.lat_output_ms, serializer);
+        <f64>::sse_encode(self.lat_sender_ms, serializer);
         <u64>::sse_encode(self.underruns, serializer);
         <u64>::sse_encode(self.overruns, serializer);
         <u64>::sse_encode(self.packets_sent, serializer);

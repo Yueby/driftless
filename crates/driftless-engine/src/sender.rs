@@ -111,6 +111,13 @@ struct UdpPacketSlot {
     bytes: PacketBytes,
     len: u16,
     generation: u16,
+    first_frame_at: Option<Instant>,
+}
+
+struct SenderLatency {
+    generation: u16,
+    measured_at: Instant,
+    ms: f64,
 }
 
 #[derive(Default)]
@@ -122,6 +129,44 @@ struct MediaState {
     levels: AtomicU64,
     redundancy_active: AtomicBool,
     qos_active: AtomicBool,
+    latency: Mutex<Option<SenderLatency>>,
+}
+
+impl MediaState {
+    fn sender_latency_ms(&self, generation: u16) -> Option<f64> {
+        self.latency
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|sample| {
+                sample.generation == generation
+                    && sample.measured_at.elapsed() < Duration::from_secs(2)
+            })
+            .map(|sample| sample.ms)
+    }
+
+    fn record_sent(&self, packet: &UdpPacketSlot) {
+        let Some(first_frame_at) = packet.first_frame_at else {
+            return;
+        };
+        let now = Instant::now();
+        // Age of the oldest frame at socket-write completion includes capture
+        // buffering, packet fill, encoding and the media worker's queue.
+        let ms = now.saturating_duration_since(first_frame_at).as_secs_f64() * 1_000.0;
+        let mut latency = self.latency.lock().unwrap();
+        let ms = latency
+            .as_ref()
+            .filter(|previous| {
+                previous.generation == packet.generation
+                    && now.duration_since(previous.measured_at) < Duration::from_secs(2)
+            })
+            .map_or(ms, |previous| previous.ms * 0.95 + ms * 0.05);
+        *latency = Some(SenderLatency {
+            generation: packet.generation,
+            measured_at: now,
+            ms,
+        });
+    }
 }
 
 struct Packetizer {
@@ -136,6 +181,7 @@ struct Packetizer {
     frames_per_packet: u16,
     samples: [f32; MAX_SAFE_UDP_PAYLOAD / 2],
     filled: usize,
+    first_frame_at: Option<Instant>,
     silent: bool,
     discontinuity: bool,
     dither: TpdfDither,
@@ -147,9 +193,9 @@ impl Packetizer {
         samples: &[f32],
         format: (u32, u16),
         frames: usize,
-        silent: bool,
-        discontinuity: bool,
+        (silent, discontinuity): (bool, bool),
         levels: (f32, f32),
+        first_frame_at: Option<Instant>,
     ) {
         let (rate, gen) = format;
         if self.format != Some(format) {
@@ -180,6 +226,13 @@ impl Packetizer {
         let sample_count = frames * 2;
         let mut offset = 0;
         while offset < sample_count {
+            if self.filled == 0 {
+                self.first_frame_at = first_frame_at.and_then(|at| {
+                    at.checked_add(Duration::from_secs_f64(
+                        (offset / 2) as f64 / f64::from(rate),
+                    ))
+                });
+            }
             let count = (sample_count - offset).min(packet_samples - self.filled);
             let dest = &mut self.samples[self.filled..self.filled + count];
             if silent {
@@ -219,6 +272,7 @@ impl Packetizer {
             bytes: [0; MEDIA_HEADER_LEN + MAX_SAFE_UDP_PAYLOAD + AEAD_TAG_LEN],
             len: (MEDIA_HEADER_LEN + payload_len + AEAD_TAG_LEN) as u16,
             generation: gen,
+            first_frame_at: self.first_frame_at,
         };
         let mut packet_flags = if self.silent { flags::SILENCE } else { 0 };
         if self.discontinuity {
@@ -315,9 +369,9 @@ fn start_capture(
                         samples,
                         (sample_rate, 1),
                         frames,
-                        false,
-                        false,
+                        (false, false),
                         compute_rms_peak_dbfs(samples),
+                        next.checked_sub(period),
                     );
                     next += period;
                     if let Some(delay) = next.checked_duration_since(Instant::now()) {
@@ -352,9 +406,9 @@ fn start_capture(
                         samples,
                         (meta.sample_rate, meta.format_gen),
                         meta.frames as usize,
-                        meta.silent,
-                        meta.discontinuity,
+                        (meta.silent, meta.discontinuity),
                         (meta.rms_dbfs, meta.peak_dbfs),
+                        meta.first_frame_at,
                     )
                 },
             )
@@ -565,6 +619,7 @@ fn run_session(
         frames_per_packet: 0,
         samples: [0.0; MAX_SAFE_UDP_PAYLOAD / 2],
         filled: 0,
+        first_frame_at: None,
         silent: true,
         discontinuity: true,
         dither: TpdfDither::default(),
@@ -654,6 +709,7 @@ fn run_session(
                 set_format(&mut status.snapshot, format, generation);
                 status.snapshot.dst_sample_rate = rate;
                 status.snapshot.aaudio_burst_frames = burst;
+                status.snapshot.set_latency(Default::default());
             }
             let message = control.read()?;
             if message == Some(ControlMessage::Stop) {
@@ -668,7 +724,8 @@ fn run_session(
                     "receiver control connection timed out",
                 ));
             }
-            control.sync()?;
+            let sender_latency_ms = shared.sender_latency_ms(generation);
+            control.sync(sender_latency_ms)?;
             let mut status = status.write().unwrap();
             let snapshot = &mut status.snapshot;
             let levels = shared.levels.load(Ordering::Relaxed);
@@ -690,6 +747,7 @@ fn run_session(
                 estimated_e2e_latency_ms,
                 redundancy_recovered,
                 adaptive_target_ms,
+                latency,
             }) = message
             {
                 if udp_mode
@@ -707,7 +765,18 @@ fn run_session(
                 snapshot.drift_ppm = drift_ppm;
                 snapshot.jitter_p99_ms = jitter_p99_ms;
                 snapshot.output_latency_ms = output_latency_ms;
-                snapshot.estimated_e2e_latency_ms = estimated_e2e_latency_ms;
+                if let Some(latency) = latency {
+                    snapshot.set_latency(latency);
+                } else {
+                    // Legacy receivers report an aggregate without queue/resampler splits.
+                    let sender_ms = sender_latency_ms.unwrap_or_default();
+                    snapshot.set_latency(driftless_core::protocol::LatencyBreakdown {
+                        output_ms: output_latency_ms,
+                        sender_ms,
+                        ..Default::default()
+                    });
+                    snapshot.estimated_e2e_latency_ms = estimated_e2e_latency_ms + sender_ms;
+                }
                 snapshot.redundancy_recovered = redundancy_recovered;
                 snapshot.adaptive_target_ms = adaptive_target_ms;
             }
@@ -1003,6 +1072,7 @@ fn send_media(
                 }
             };
             if sent {
+                shared.record_sent(&packet);
                 shared.packets_sent.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -1065,14 +1135,27 @@ mod tests {
             frames_per_packet: 0,
             samples: [0.0; MAX_SAFE_UDP_PAYLOAD / 2],
             filled: 0,
+            first_frame_at: None,
             silent: true,
             discontinuity: true,
             dither: TpdfDither::default(),
         };
         approve(&packetizer.shared, 1, 19480);
-        packetizer.capture(&[], (48_000, 1), 240, true, false, (-120.0, -120.0));
+        let first_frame_at = Instant::now();
+        packetizer.capture(
+            &[],
+            (48_000, 1),
+            240,
+            (true, false),
+            (-120.0, -120.0),
+            Some(first_frame_at),
+        );
         for (seq, sample_counter) in [(0, 0), (1, 120)] {
             let slot = consumer.pop().unwrap();
+            assert_eq!(
+                slot.first_frame_at,
+                Some(first_frame_at + Duration::from_micros(u64::from(seq) * 2_500))
+            );
             let packet = &slot.bytes[..usize::from(slot.len)];
             let header = MediaHeader::decode(packet).unwrap();
             assert_eq!(header.flags & flags::SILENCE, flags::SILENCE);
@@ -1101,6 +1184,7 @@ mod tests {
                 bytes: [0; MEDIA_HEADER_LEN + MAX_SAFE_UDP_PAYLOAD + AEAD_TAG_LEN],
                 len: (MEDIA_HEADER_LEN + 6 + AEAD_TAG_LEN) as u16,
                 generation: 1,
+                first_frame_at: None,
             };
             MediaHeader {
                 flags: 0,

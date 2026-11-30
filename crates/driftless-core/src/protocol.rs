@@ -180,6 +180,27 @@ impl MediaTransport {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct LatencyBreakdown {
+    pub wire_ms: f64,
+    pub jitter_buffer_ms: f64,
+    pub sink_queue_ms: f64,
+    pub resampler_ms: f64,
+    pub output_ms: f64,
+    pub sender_ms: f64,
+}
+
+impl LatencyBreakdown {
+    pub fn total_ms(self) -> f64 {
+        self.sender_ms
+            + self.wire_ms
+            + self.jitter_buffer_ms
+            + self.sink_queue_ms
+            + self.resampler_ms
+            + self.output_ms
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub enum ControlMessage {
     Hello {
@@ -217,6 +238,8 @@ pub enum ControlMessage {
     },
     ClockSyncReq {
         t1_us: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender_latency_ms: Option<f64>,
     },
     ClockSyncResp {
         t1_us: u64,
@@ -245,6 +268,8 @@ pub enum ControlMessage {
         redundancy_recovered: u64,
         #[serde(default)]
         adaptive_target_ms: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latency: Option<LatencyBreakdown>,
     },
     Stop,
 }
@@ -340,6 +365,20 @@ mod tests {
     }
 
     #[test]
+    fn legacy_clock_sync_request_omits_sender_latency() {
+        let legacy = r#"{"ClockSyncReq":{"t1_us":1}}"#;
+        let message = ControlMessage::ClockSyncReq {
+            t1_us: 1,
+            sender_latency_ms: None,
+        };
+        assert_eq!(
+            serde_json::from_str::<ControlMessage>(legacy).unwrap(),
+            message
+        );
+        assert_eq!(serde_json::to_string(&message).unwrap(), legacy);
+    }
+
+    #[test]
     fn tcp_framing_handles_format_ack_extended_and_legacy_telemetry() {
         let mut wire = Vec::new();
         let messages = [
@@ -377,6 +416,12 @@ mod tests {
                 estimated_e2e_latency_ms: 38.0,
                 redundancy_recovered: 4,
                 adaptive_target_ms: 28.0,
+                latency: Some(LatencyBreakdown {
+                    jitter_buffer_ms: 18.5,
+                    sink_queue_ms: 6.0,
+                    output_ms: 8.0,
+                    ..LatencyBreakdown::default()
+                }),
             },
         ];
         for message in &messages {
@@ -403,6 +448,7 @@ mod tests {
                 estimated_e2e_latency_ms: 0.0,
                 redundancy_recovered: 0,
                 adaptive_target_ms: 0.0,
+                latency: None,
             }
         );
         assert!(reader.is_empty());

@@ -15,8 +15,10 @@ use wasapi::{
 use windows::Win32::Foundation::ERROR_NOT_FOUND;
 use windows::Win32::Media::Audio::{
     IAudioCaptureClient, AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
-    AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_SERVICE_NOT_RUNNING,
+    AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_E_DEVICE_INVALIDATED,
+    AUDCLNT_E_SERVICE_NOT_RUNNING,
 };
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 pub struct WinCaptureStream {
     initial_format: CaptureFormatInfo,
@@ -185,6 +187,10 @@ impl<F: FnMut(&[f32], CaptureChunkMeta)> CaptureWorker<F> {
         let scratch_frames = (buffer_frames as usize).max(4_800);
         let mut decoded_raw = vec![0.0; scratch_frames * channels];
         let mut stereo_out = vec![0.0; scratch_frames * 2];
+        let mut qpc_frequency = 0;
+        if unsafe { QueryPerformanceFrequency(&mut qpc_frequency) }.is_err() {
+            qpc_frequency = 0;
+        }
         let _running = RunningStream::start(client)?;
 
         self.format_gen = self.format_gen.wrapping_add(1).max(1);
@@ -205,7 +211,16 @@ impl<F: FnMut(&[f32], CaptureChunkMeta)> CaptureWorker<F> {
                 let mut data = std::ptr::null_mut();
                 let mut frames = 0;
                 let mut flags = 0;
-                unsafe { capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)? };
+                let mut first_frame_qpc = 0;
+                unsafe {
+                    capture.GetBuffer(
+                        &mut data,
+                        &mut frames,
+                        &mut flags,
+                        None,
+                        Some(&mut first_frame_qpc),
+                    )?
+                };
                 let timestamp_us = Instant::now()
                     .saturating_duration_since(self.config.clock_origin)
                     .as_micros() as u64;
@@ -238,6 +253,11 @@ impl<F: FnMut(&[f32], CaptureChunkMeta)> CaptureWorker<F> {
                 if frames == 0 {
                     continue;
                 }
+                let first_frame_at = if flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 == 0 {
+                    first_frame_instant(first_frame_qpc, qpc_frequency)
+                } else {
+                    None
+                };
                 let (rms_dbfs, peak_dbfs) = compute_rms_peak_dbfs(output);
                 (self.on_chunk)(
                     output,
@@ -250,6 +270,7 @@ impl<F: FnMut(&[f32], CaptureChunkMeta)> CaptureWorker<F> {
                         discontinuity: discontinuity
                             || flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0,
                         capture_timestamp_us: timestamp_us,
+                        first_frame_at,
                         rms_dbfs,
                         peak_dbfs,
                     },
@@ -259,6 +280,20 @@ impl<F: FnMut(&[f32], CaptureChunkMeta)> CaptureWorker<F> {
         }
         Ok(())
     }
+}
+
+fn first_frame_instant(first_frame_100ns: u64, qpc_frequency: i64) -> Option<Instant> {
+    if first_frame_100ns == 0 || qpc_frequency <= 0 {
+        return None;
+    }
+    let mut qpc = 0;
+    unsafe { QueryPerformanceCounter(&mut qpc) }.ok()?;
+    let now = Instant::now();
+    // WASAPI reports QPC in 100 ns units. Subtract age in that clock domain,
+    // then use Instant for timing across the capture and media workers.
+    let now_100ns = u64::try_from(i128::from(qpc) * 10_000_000 / i128::from(qpc_frequency)).ok()?;
+    let age_100ns = now_100ns.checked_sub(first_frame_100ns)?;
+    now.checked_sub(Duration::from_nanos(age_100ns.checked_mul(100)?))
 }
 
 fn endpoint_unavailable(error: &(dyn std::error::Error + 'static)) -> bool {

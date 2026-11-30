@@ -40,6 +40,12 @@ pub struct FfiEngineSnapshot {
     pub rtt_ms: f64,
     pub output_latency_ms: f64,
     pub estimated_e2e_latency_ms: f64,
+    pub lat_wire_ms: f64,
+    pub lat_jitter_buffer_ms: f64,
+    pub lat_sink_queue_ms: f64,
+    pub lat_resampler_ms: f64,
+    pub lat_output_ms: f64,
+    pub lat_sender_ms: f64,
     pub underruns: u64,
     pub overruns: u64,
     pub packets_sent: u64,
@@ -340,6 +346,12 @@ pub fn get_snapshot() -> FfiEngineSnapshot {
         rtt_ms: snapshot.rtt_ms,
         output_latency_ms: snapshot.output_latency_ms,
         estimated_e2e_latency_ms: snapshot.estimated_e2e_latency_ms,
+        lat_wire_ms: snapshot.lat_wire_ms,
+        lat_jitter_buffer_ms: snapshot.lat_jitter_buffer_ms,
+        lat_sink_queue_ms: snapshot.lat_sink_queue_ms,
+        lat_resampler_ms: snapshot.lat_resampler_ms,
+        lat_output_ms: snapshot.lat_output_ms,
+        lat_sender_ms: snapshot.lat_sender_ms,
         underruns: snapshot.underruns,
         overruns: snapshot.overruns,
         packets_sent: snapshot.packets_sent,
@@ -606,6 +618,13 @@ pub fn init_windows_tray() -> Result<(), String> {
 pub fn set_target_buffer_ms(target_buffer_ms: f64) -> Result<(), String> {
     Engine::global()
         .set_target_buffer_ms(target_buffer_ms)
+        .map_err(|error| error.to_string())
+}
+
+pub fn export_latency_trace() -> Result<String, String> {
+    Engine::global()
+        .export_latency_trace(None)
+        .map(|path| path.to_string_lossy().into_owned())
         .map_err(|error| error.to_string())
 }
 

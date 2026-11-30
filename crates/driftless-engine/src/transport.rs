@@ -280,10 +280,13 @@ impl Control {
         Ok(Some(event))
     }
 
-    pub(crate) fn sync(&mut self) -> io::Result<()> {
+    pub(crate) fn sync(&mut self, sender_latency_ms: Option<f64>) -> io::Result<()> {
         if Instant::now() >= self.next_sync {
             let t1_us = now_us(self.origin);
-            self.send(ControlMessage::ClockSyncReq { t1_us })?;
+            self.send(ControlMessage::ClockSyncReq {
+                t1_us,
+                sender_latency_ms,
+            })?;
             self.sync_sent = Some(t1_us);
             self.next_sync = Instant::now() + Duration::from_secs(1);
         }
@@ -293,11 +296,13 @@ impl Control {
     pub(crate) fn handle_clock(&mut self, message: &ControlMessage) -> io::Result<()> {
         let now = now_us(self.origin);
         match *message {
-            ControlMessage::ClockSyncReq { t1_us } => self.send(ControlMessage::ClockSyncResp {
-                t1_us,
-                t2_us: now,
-                t3_us: now_us(self.origin),
-            }),
+            ControlMessage::ClockSyncReq { t1_us, .. } => {
+                self.send(ControlMessage::ClockSyncResp {
+                    t1_us,
+                    t2_us: now,
+                    t3_us: now_us(self.origin),
+                })
+            }
             ControlMessage::ClockSyncResp {
                 t1_us,
                 t2_us,

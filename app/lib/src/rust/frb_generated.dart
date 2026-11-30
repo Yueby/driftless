@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1360270929;
+  int get rustContentHash => 1963919026;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -80,6 +80,8 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 
 abstract class RustLibApi extends BaseApi {
   BigInt crateApiEngineInstanceId();
+
+  Future<String> crateApiExportLatencyTrace();
 
   Future<FfiEngineSnapshot> crateApiFfiEngineSnapshotDefault();
 
@@ -190,7 +192,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "engine_instance_id", argNames: []);
 
   @override
-  Future<FfiEngineSnapshot> crateApiFfiEngineSnapshotDefault() {
+  Future<String> crateApiExportLatencyTrace() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -199,6 +201,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             generalizedFrbRustBinding,
             serializer,
             funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiExportLatencyTraceConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExportLatencyTraceConstMeta =>
+      const TaskConstMeta(debugName: "export_latency_trace", argNames: []);
+
+  @override
+  Future<FfiEngineSnapshot> crateApiFfiEngineSnapshotDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
             port: port_,
           );
         },
@@ -225,7 +254,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_ffi_app_settings,
@@ -247,7 +276,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_ffi_engine_snapshot,
@@ -269,7 +298,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -291,7 +320,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -316,7 +345,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_ffi_discovered_receiver,
@@ -341,7 +370,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 9,
             port: port_,
           );
         },
@@ -365,7 +394,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_ffi_trusted_peer,
@@ -387,7 +416,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_ffi_usb_device,
@@ -409,7 +438,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -436,7 +465,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_64(seq, serializer);
           sse_encode_bool(accept, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -462,7 +491,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(pubkeyB64, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -490,7 +519,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 15,
             port: port_,
           );
         },
@@ -518,7 +547,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_ffi_app_settings(settings, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -541,7 +570,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -566,7 +595,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -591,7 +620,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -614,7 +643,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -639,7 +668,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(policy, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -665,7 +694,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_opt_String(pubkeyB64, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -690,7 +719,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_f_64(targetBufferMs, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -723,7 +752,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_f_64(targetBufferMs, serializer);
           sse_encode_bool(tryExclusive, serializer);
           sse_encode_bool(adaptiveJitter, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -765,7 +794,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 25,
             port: port_,
           );
         },
@@ -807,7 +836,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -830,7 +859,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_16(port, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -871,7 +900,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 28,
             port: port_,
           );
         },
@@ -915,7 +944,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1070,8 +1099,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FfiEngineSnapshot dco_decode_ffi_engine_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 56)
-      throw Exception('unexpected arr length: expect 56 but see ${arr.length}');
+    if (arr.length != 62)
+      throw Exception('unexpected arr length: expect 62 but see ${arr.length}');
     return FfiEngineSnapshot(
       instanceId: dco_decode_u_64(arr[0]),
       state: dco_decode_String(arr[1]),
@@ -1104,35 +1133,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       rttMs: dco_decode_f_64(arr[28]),
       outputLatencyMs: dco_decode_f_64(arr[29]),
       estimatedE2ELatencyMs: dco_decode_f_64(arr[30]),
-      underruns: dco_decode_u_64(arr[31]),
-      overruns: dco_decode_u_64(arr[32]),
-      packetsSent: dco_decode_u_64(arr[33]),
-      rmsDbfs: dco_decode_f_32(arr[34]),
-      peakDbfs: dco_decode_f_32(arr[35]),
-      aaudioSharingMode: dco_decode_opt_String(arr[36]),
-      aaudioBurstFrames: dco_decode_u_32(arr[37]),
-      encrypted: dco_decode_bool(arr[38]),
-      sasCode: dco_decode_opt_String(arr[39]),
-      peerName: dco_decode_opt_String(arr[40]),
-      localDeviceName: dco_decode_String(arr[41]),
-      localFingerprint: dco_decode_String(arr[42]),
-      pendingPair: dco_decode_opt_box_autoadd_ffi_pending_pair(arr[43]),
+      latWireMs: dco_decode_f_64(arr[31]),
+      latJitterBufferMs: dco_decode_f_64(arr[32]),
+      latSinkQueueMs: dco_decode_f_64(arr[33]),
+      latResamplerMs: dco_decode_f_64(arr[34]),
+      latOutputMs: dco_decode_f_64(arr[35]),
+      latSenderMs: dco_decode_f_64(arr[36]),
+      underruns: dco_decode_u_64(arr[37]),
+      overruns: dco_decode_u_64(arr[38]),
+      packetsSent: dco_decode_u_64(arr[39]),
+      rmsDbfs: dco_decode_f_32(arr[40]),
+      peakDbfs: dco_decode_f_32(arr[41]),
+      aaudioSharingMode: dco_decode_opt_String(arr[42]),
+      aaudioBurstFrames: dco_decode_u_32(arr[43]),
+      encrypted: dco_decode_bool(arr[44]),
+      sasCode: dco_decode_opt_String(arr[45]),
+      peerName: dco_decode_opt_String(arr[46]),
+      localDeviceName: dco_decode_String(arr[47]),
+      localFingerprint: dco_decode_String(arr[48]),
+      pendingPair: dco_decode_opt_box_autoadd_ffi_pending_pair(arr[49]),
       awaitingPairConfirmation: dco_decode_opt_box_autoadd_ffi_awaiting_pair(
-        arr[44],
+        arr[50],
       ),
       lastPairedPeer: dco_decode_opt_box_autoadd_ffi_paired_peer_notice(
-        arr[45],
+        arr[51],
       ),
-      adaptiveJitterEnabled: dco_decode_bool(arr[46]),
-      multiDevicePolicy: dco_decode_String(arr[47]),
-      adaptiveTargetMs: dco_decode_f_64(arr[48]),
-      screenOff: dco_decode_bool(arr[49]),
-      redundancyMode: dco_decode_String(arr[50]),
-      redundancyActive: dco_decode_bool(arr[51]),
-      redundancyRecovered: dco_decode_u_64(arr[52]),
-      qosActive: dco_decode_bool(arr[53]),
-      audioRouteName: dco_decode_opt_String(arr[54]),
-      isBluetoothRoute: dco_decode_bool(arr[55]),
+      adaptiveJitterEnabled: dco_decode_bool(arr[52]),
+      multiDevicePolicy: dco_decode_String(arr[53]),
+      adaptiveTargetMs: dco_decode_f_64(arr[54]),
+      screenOff: dco_decode_bool(arr[55]),
+      redundancyMode: dco_decode_String(arr[56]),
+      redundancyActive: dco_decode_bool(arr[57]),
+      redundancyRecovered: dco_decode_u_64(arr[58]),
+      qosActive: dco_decode_bool(arr[59]),
+      audioRouteName: dco_decode_opt_String(arr[60]),
+      isBluetoothRoute: dco_decode_bool(arr[61]),
     );
   }
 
@@ -1502,6 +1537,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_rttMs = sse_decode_f_64(deserializer);
     var var_outputLatencyMs = sse_decode_f_64(deserializer);
     var var_estimatedE2ELatencyMs = sse_decode_f_64(deserializer);
+    var var_latWireMs = sse_decode_f_64(deserializer);
+    var var_latJitterBufferMs = sse_decode_f_64(deserializer);
+    var var_latSinkQueueMs = sse_decode_f_64(deserializer);
+    var var_latResamplerMs = sse_decode_f_64(deserializer);
+    var var_latOutputMs = sse_decode_f_64(deserializer);
+    var var_latSenderMs = sse_decode_f_64(deserializer);
     var var_underruns = sse_decode_u_64(deserializer);
     var var_overruns = sse_decode_u_64(deserializer);
     var var_packetsSent = sse_decode_u_64(deserializer);
@@ -1564,6 +1605,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       rttMs: var_rttMs,
       outputLatencyMs: var_outputLatencyMs,
       estimatedE2ELatencyMs: var_estimatedE2ELatencyMs,
+      latWireMs: var_latWireMs,
+      latJitterBufferMs: var_latJitterBufferMs,
+      latSinkQueueMs: var_latSinkQueueMs,
+      latResamplerMs: var_latResamplerMs,
+      latOutputMs: var_latOutputMs,
+      latSenderMs: var_latSenderMs,
       underruns: var_underruns,
       overruns: var_overruns,
       packetsSent: var_packetsSent,
@@ -2009,6 +2056,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_64(self.rttMs, serializer);
     sse_encode_f_64(self.outputLatencyMs, serializer);
     sse_encode_f_64(self.estimatedE2ELatencyMs, serializer);
+    sse_encode_f_64(self.latWireMs, serializer);
+    sse_encode_f_64(self.latJitterBufferMs, serializer);
+    sse_encode_f_64(self.latSinkQueueMs, serializer);
+    sse_encode_f_64(self.latResamplerMs, serializer);
+    sse_encode_f_64(self.latOutputMs, serializer);
+    sse_encode_f_64(self.latSenderMs, serializer);
     sse_encode_u_64(self.underruns, serializer);
     sse_encode_u_64(self.overruns, serializer);
     sse_encode_u_64(self.packetsSent, serializer);

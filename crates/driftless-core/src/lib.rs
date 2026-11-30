@@ -4,3 +4,5 @@ pub mod pcm;
 pub mod protocol;
 pub mod stats;
 pub mod sync;
+#[cfg(test)]
+mod sync_sim;

@@ -116,6 +116,9 @@ void initWindowsTray() => RustLib.instance.api.crateApiInitWindowsTray();
 void setTargetBufferMs({required double targetBufferMs}) => RustLib.instance.api
     .crateApiSetTargetBufferMs(targetBufferMs: targetBufferMs);
 
+Future<String> exportLatencyTrace() =>
+    RustLib.instance.api.crateApiExportLatencyTrace();
+
 String startUdpProbeReceiver({required int port}) =>
     RustLib.instance.api.crateApiStartUdpProbeReceiver(port: port);
 
@@ -361,6 +364,12 @@ class FfiEngineSnapshot {
   final double rttMs;
   final double outputLatencyMs;
   final double estimatedE2ELatencyMs;
+  final double latWireMs;
+  final double latJitterBufferMs;
+  final double latSinkQueueMs;
+  final double latResamplerMs;
+  final double latOutputMs;
+  final double latSenderMs;
   final BigInt underruns;
   final BigInt overruns;
   final BigInt packetsSent;
@@ -419,6 +428,12 @@ class FfiEngineSnapshot {
     required this.rttMs,
     required this.outputLatencyMs,
     required this.estimatedE2ELatencyMs,
+    required this.latWireMs,
+    required this.latJitterBufferMs,
+    required this.latSinkQueueMs,
+    required this.latResamplerMs,
+    required this.latOutputMs,
+    required this.latSenderMs,
     required this.underruns,
     required this.overruns,
     required this.packetsSent,
@@ -482,6 +497,12 @@ class FfiEngineSnapshot {
       rttMs.hashCode ^
       outputLatencyMs.hashCode ^
       estimatedE2ELatencyMs.hashCode ^
+      latWireMs.hashCode ^
+      latJitterBufferMs.hashCode ^
+      latSinkQueueMs.hashCode ^
+      latResamplerMs.hashCode ^
+      latOutputMs.hashCode ^
+      latSenderMs.hashCode ^
       underruns.hashCode ^
       overruns.hashCode ^
       packetsSent.hashCode ^
@@ -544,6 +565,12 @@ class FfiEngineSnapshot {
           rttMs == other.rttMs &&
           outputLatencyMs == other.outputLatencyMs &&
           estimatedE2ELatencyMs == other.estimatedE2ELatencyMs &&
+          latWireMs == other.latWireMs &&
+          latJitterBufferMs == other.latJitterBufferMs &&
+          latSinkQueueMs == other.latSinkQueueMs &&
+          latResamplerMs == other.latResamplerMs &&
+          latOutputMs == other.latOutputMs &&
+          latSenderMs == other.latSenderMs &&
           underruns == other.underruns &&
           overruns == other.overruns &&
           packetsSent == other.packetsSent &&
