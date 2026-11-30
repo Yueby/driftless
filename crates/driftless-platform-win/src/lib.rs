@@ -133,7 +133,7 @@ mod wasapi_probe;
 #[cfg(target_os = "windows")]
 pub use wasapi_probe::{
     enumerate_render_endpoints, probe_endpoint_loopback, probe_iaudio_client3_shrink,
-    probe_process_loopback_exclude_self,
+    probe_process_loopback_exclude_self, raise_media_thread_priority, MediaThreadPriority,
 };
 
 #[cfg(not(target_os = "windows"))]

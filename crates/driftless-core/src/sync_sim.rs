@@ -1,3 +1,4 @@
+use crate::conceal::Concealer;
 use crate::protocol::{flags, AudioFormat, MediaHeader, MediaTransport, SampleFormat};
 use crate::stats::RecentJitter;
 use crate::sync::{
@@ -199,6 +200,10 @@ struct Report {
     late: u64,
     catch_up_secs: f64,
     hard_drops: u64,
+    /// Time the output callbacks found the sink without a full burst of audio.
+    dry_ms: f64,
+    concealed_episodes: u64,
+    concealed_ms: f64,
 }
 
 fn simulate(input: &Input) -> Report {
@@ -234,10 +239,16 @@ fn simulate_observing(input: &Input, mut observe: impl FnMut(u64, f64, f64)) -> 
     let ring_target = (config.output_burst * 2).max(256);
     let mut input_remainder = 0.0;
     let mut samples = Vec::new();
+    let mut concealer = Concealer::new(config.format.sample_rate);
+    let conceal_enabled = std::env::var_os("DRIFTLESS_NO_CONCEAL").is_none();
+    let mut dry_callbacks = 0_u64;
     for now in (0..input.duration_us).step_by(TICK_US as usize) {
         while next_callback <= now {
             if playing && sink_frames < config.output_burst {
                 sink_underruns += 1;
+            }
+            if sink_frames < config.output_burst {
+                dry_callbacks += 1;
             }
             sink_frames = sink_frames.saturating_sub(config.output_burst);
             callback += 1;
@@ -284,15 +295,38 @@ fn simulate_observing(input: &Input, mut observe: impl FnMut(u64, f64, f64)) -> 
         while sink_frames < ring_target {
             let input_frames = out_block as f64 / (drift.nominal_ratio() * ratio) + input_remainder;
             let frames = input_frames.floor().max(1.0) as usize;
+            samples.resize(frames * 2, 0.0);
+            let wanted = if concealer.in_episode() {
+                frames * 2
+            } else {
+                frames
+            };
+            if conceal_enabled
+                && buffer.buffered_frames() < wanted
+                && buffer.is_playing()
+                && concealer.can_conceal()
+            {
+                if sink_frames >= config.output_burst {
+                    break;
+                }
+                if !concealer.in_episode() {
+                    buffer.note_concealment();
+                }
+                concealer.conceal(&mut samples);
+                input_remainder = input_frames - frames as f64;
+                sink_frames += out_block;
+                playing = true;
+                continue;
+            }
             if buffer.buffered_frames() < frames && (sink_frames != 0 || !buffer.is_playing()) {
                 if sink_frames == 0 {
                     playing = false;
                 }
                 break;
             }
-            samples.resize(frames * 2, 0.0);
             match buffer.pop_frames(&mut samples) {
                 PopResult::Playing => {
+                    concealer.observe(&mut samples);
                     input_remainder = input_frames - frames as f64;
                     sink_frames += out_block;
                     playing = true;
@@ -326,6 +360,12 @@ fn simulate_observing(input: &Input, mut observe: impl FnMut(u64, f64, f64)) -> 
         late,
         catch_up_secs,
         hard_drops: buffer.hard_drops(),
+        dry_ms: dry_callbacks as f64 * frame_ms(config.output_burst, config.output_rate),
+        concealed_episodes: concealer.episodes(),
+        concealed_ms: frame_ms(
+            concealer.concealed_frames() as usize,
+            config.format.sample_rate,
+        ),
     }
 }
 
@@ -550,6 +590,40 @@ fn print_report(name: &str, report: Report) {
         report.late,
         report.catch_up_secs,
         report.hard_drops
+    );
+}
+
+#[test]
+#[ignore = "replays several recorded traces (DRIFTLESS_LATENCY_TRACES, comma separated)"]
+fn compare_traces() {
+    let paths = std::env::var("DRIFTLESS_LATENCY_TRACES").expect("DRIFTLESS_LATENCY_TRACES");
+    let (mut depth, mut underruns, mut dry, mut concealed, mut episodes, mut count) =
+        (0.0, 0, 0.0, 0.0, 0, 0);
+    println!("| Trace               | Mean ms |  P99 ms | Target ms | Underruns | Dry ms | Concealed (n / ms) |");
+    for path in paths.split(',') {
+        let reader = io::BufReader::new(std::fs::File::open(path).expect("open latency trace"));
+        let report = simulate(&load_trace(reader).expect("load latency trace"));
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        println!(
+            "| {name:<19} | {:>7.2} | {:>7.2} | {:>9.2} | {:>9} | {:>6.0} | {:>6} / {:>8.0} |",
+            report.mean_ms,
+            report.p99_ms,
+            report.mean_target_ms,
+            report.underruns,
+            report.dry_ms,
+            report.concealed_episodes,
+            report.concealed_ms
+        );
+        depth += report.mean_ms;
+        underruns += report.underruns;
+        dry += report.dry_ms;
+        concealed += report.concealed_ms;
+        episodes += report.concealed_episodes;
+        count += 1;
+    }
+    println!(
+        "TOTAL mean depth {:.2} ms, underruns {underruns}, dry {dry:.0} ms, concealed {episodes} episodes / {concealed:.0} ms over {count} traces",
+        depth / f64::from(count)
     );
 }
 

@@ -1,3 +1,4 @@
+pub mod conceal;
 pub mod crypto;
 pub mod dsp;
 pub mod pcm;

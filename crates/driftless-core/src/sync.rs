@@ -77,6 +77,9 @@ pub struct JitterBuffer {
     plc_history_frames: usize,
     plc_write_frame: usize,
     underruns: u64,
+    concealments: u64,
+    concealment_wait_secs: Option<f64>,
+    concealed_starvations: u64,
     starvation_wait_secs: Option<f64>,
     starvations: u64,
     overruns: u64,
@@ -111,6 +114,9 @@ impl JitterBuffer {
             plc_history_frames: 0,
             plc_write_frame: 0,
             underruns: 0,
+            concealments: 0,
+            concealment_wait_secs: None,
+            concealed_starvations: 0,
             starvation_wait_secs: None,
             starvations: 0,
             overruns: 0,
@@ -138,6 +144,9 @@ impl JitterBuffer {
         self.set_target_buffer_ms(target_buffer_ms);
         self.clear_plc_history();
         self.underruns = 0;
+        self.concealments = 0;
+        self.concealment_wait_secs = None;
+        self.concealed_starvations = 0;
         self.starvation_wait_secs = None;
         self.starvations = 0;
         self.overruns = 0;
@@ -431,6 +440,23 @@ impl JitterBuffer {
         self.underruns
     }
 
+    /// Dry-outs that were bridged by concealment instead of an audible underrun.
+    pub fn concealments(&self) -> u64 {
+        self.concealments
+    }
+
+    /// Records that playout ran out of data and was bridged by concealment. It feeds target
+    /// adaptation, with its own weight, but is not an audible dropout.
+    pub fn note_concealment(&mut self) {
+        self.concealments += 1;
+        self.concealment_wait_secs = Some(0.0);
+    }
+
+    /// Concealed dry-outs that persisted long enough to count for target adaptation.
+    pub fn concealed_starvations(&self) -> u64 {
+        self.concealed_starvations
+    }
+
     /// An underflow only counts for target adaptation if the packet queue stays dry.
     fn update_starvations(&mut self, dt_secs: f64) -> u64 {
         if !dt_secs.is_finite() || dt_secs <= 0.0 {
@@ -441,6 +467,13 @@ impl JitterBuffer {
             if *wait >= STARVATION_SECS {
                 self.starvations += 1;
                 self.starvation_wait_secs = None;
+            }
+        }
+        if let Some(wait) = &mut self.concealment_wait_secs {
+            *wait += dt_secs;
+            if *wait >= STARVATION_SECS {
+                self.concealed_starvations += 1;
+                self.concealment_wait_secs = None;
             }
         }
         self.starvations
@@ -482,6 +515,10 @@ const JITTER_DECAY_STEP_MS: f64 = 2.0;
 const STARVATION_HOLD_SECS: f64 = 15.0;
 const STARVATION_BOOST_MS: f64 = 16.0;
 const STARVATION_DECAY_MS_PER_SEC: f64 = 2.0;
+/// A dry-out bridged by concealment raises the target by this fraction of an audible underrun.
+/// Kept at 1.0 so concealment only softens dropouts and never trades sound quality for latency.
+/// Offline replays of recorded Wi-Fi traces showed 0.0 would save ~6 ms of buffer.
+const CONCEALED_BOOST_WEIGHT: f64 = 1.0;
 
 pub struct AdaptiveJitterController {
     transport: MediaTransport,
@@ -490,6 +527,7 @@ pub struct AdaptiveJitterController {
     screen_off: bool,
     effective_target_ms: f64,
     last_underruns: u64,
+    last_concealed: u64,
     last_jitter_p99_ms: f64,
     starvation_floor_ms: f64,
     starvation_calm_secs: f64,
@@ -515,6 +553,7 @@ impl AdaptiveJitterController {
                 base_target_ms
             },
             last_underruns: 0,
+            last_concealed: 0,
             last_jitter_p99_ms: 0.0,
             starvation_floor_ms: 0.0,
             starvation_calm_secs: STARVATION_HOLD_SECS,
@@ -585,7 +624,9 @@ impl AdaptiveJitterController {
     }
 
     pub fn catch_up_enabled(&self) -> bool {
-        self.enabled && self.transport == MediaTransport::Udp
+        // TCP never drops packets, so any dry-out or stall leaves a permanent backlog unless
+        // the queue is actively drained back to the target.
+        self.enabled
     }
 
     pub fn is_screen_off(&self) -> bool {
@@ -607,17 +648,35 @@ impl AdaptiveJitterController {
         buffer: &mut JitterBuffer,
         output_underruns: u64,
     ) -> f64 {
-        let underruns = match self.transport {
-            MediaTransport::Udp => buffer.update_starvations(dt_secs),
-            MediaTransport::TcpFramed => buffer.underruns() + output_underruns,
+        let (underruns, concealed) = match self.transport {
+            MediaTransport::Udp => {
+                let underruns = buffer.update_starvations(dt_secs);
+                (underruns, buffer.concealed_starvations())
+            }
+            MediaTransport::TcpFramed => {
+                (buffer.underruns() + output_underruns, buffer.concealments())
+            }
         };
-        self.update(dt_secs, jitter_p99_ms, underruns)
+        self.update_counts(dt_secs, jitter_p99_ms, underruns, concealed)
     }
 
     /// Updates the target using a cumulative count of playout failures relevant to the transport.
     pub fn update(&mut self, dt_secs: f64, jitter_p99_ms: f64, total_underruns: u64) -> f64 {
+        self.update_counts(dt_secs, jitter_p99_ms, total_underruns, 0)
+    }
+
+    /// Like [`update`](Self::update), with the cumulative count of dry-outs that concealment
+    /// bridged. Those raise the target by a fraction of an audible underrun.
+    pub fn update_counts(
+        &mut self,
+        dt_secs: f64,
+        jitter_p99_ms: f64,
+        total_underruns: u64,
+        total_concealed: u64,
+    ) -> f64 {
         if !self.enabled {
             self.last_underruns = total_underruns;
+            self.last_concealed = total_concealed;
             return self.base_target_ms;
         }
         if !dt_secs.is_finite() || dt_secs <= 0.0 {
@@ -630,10 +689,14 @@ impl AdaptiveJitterController {
         } else {
             0.0
         };
-        let delta = total_underruns.saturating_sub(self.last_underruns);
+        let underrun_delta = total_underruns.saturating_sub(self.last_underruns);
         self.last_underruns = total_underruns;
+        let concealed_delta = total_concealed.saturating_sub(self.last_concealed);
+        self.last_concealed = total_concealed;
+        let delta = underrun_delta + concealed_delta;
         if delta != 0 {
-            let events = delta.min(3) as f64;
+            let events = underrun_delta.min(3) as f64
+                + CONCEALED_BOOST_WEIGHT * concealed_delta.min(3) as f64;
             let raised = match self.transport {
                 MediaTransport::TcpFramed => {
                     (self.effective_target_ms + 6.0 * events).min(MAX_ADAPTIVE_TARGET_MS)
@@ -1183,6 +1246,14 @@ mod tests {
         assert_eq!(controller.update(11.75, 0.0, 1), 32.0);
         assert_eq!(controller.update(0.25, f64::NAN, 1), 31.5);
         assert_eq!(controller.update(7.75, 0.0, 1), 16.0);
+    }
+
+    #[test]
+    fn concealed_dry_outs_raise_the_target_like_underruns() {
+        let mut controller = AdaptiveJitterController::new(16.0, true);
+        assert_eq!(controller.update_counts(1.0, 0.0, 0, 1), 32.0);
+        assert_eq!(controller.update_counts(1.0, 0.0, 1, 1), 48.0);
+        assert_eq!(controller.update_counts(1.0, 0.0, 1, 2), 60.0);
     }
 
     #[test]

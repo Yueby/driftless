@@ -129,6 +129,29 @@ pub struct AndroidAudioProbeReport {
     pub error: Option<String>,
 }
 
+/// Asks the scheduler to treat the calling thread like an audio thread (nice -19, the value of
+/// `Process.THREAD_PRIORITY_URGENT_AUDIO`). Returns the OS error when the request is refused.
+/// Realtime threads that feed the AAudio ring must not be starved by background app work.
+#[cfg(target_os = "android")]
+pub fn raise_audio_thread_priority() -> Result<(), std::io::Error> {
+    const URGENT_AUDIO_NICE: libc::c_int = -19;
+    // SAFETY: gettid and setpriority only read their integer arguments.
+    let result = unsafe {
+        let tid = libc::gettid() as libc::id_t;
+        libc::setpriority(libc::PRIO_PROCESS, tid, URGENT_AUDIO_NICE)
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn raise_audio_thread_priority() -> Result<(), std::io::Error> {
+    Ok(())
+}
+
 #[cfg(target_os = "android")]
 mod aaudio;
 #[cfg(target_os = "android")]

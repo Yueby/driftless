@@ -1024,6 +1024,10 @@ fn send_media(
     cipher: Option<&MediaCipher>,
     stop: &AtomicBool,
 ) {
+    // Captured audio waits in the ring until this thread sends it, so a delayed wake-up here
+    // shows up on the receiver as an arrival gap (observed up to ~40 ms under desktop load).
+    #[cfg(target_os = "windows")]
+    let _priority = driftless_platform_win::raise_media_thread_priority();
     let mut frame = [0; 4 + MAX_TCP_MEDIA_FRAME_LEN];
     let mut pending_dup: Option<(PacketBytes, usize, u16)> = None;
     let mut media_port = 0;

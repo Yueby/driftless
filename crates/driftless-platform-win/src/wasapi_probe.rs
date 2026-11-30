@@ -53,6 +53,14 @@ impl Drop for ProAudioThread {
     }
 }
 
+/// Keeps the calling thread registered with MMCSS "Pro Audio" until dropped.
+pub struct MediaThreadPriority(#[allow(dead_code)] Option<ProAudioThread>);
+
+/// Boosts the calling thread so a busy desktop cannot delay packets that were already captured.
+pub fn raise_media_thread_priority() -> MediaThreadPriority {
+    MediaThreadPriority(ProAudioThread::enter())
+}
+
 pub(crate) fn selected_device(
     enumerator: &DeviceEnumerator,
     device_id: Option<&str>,

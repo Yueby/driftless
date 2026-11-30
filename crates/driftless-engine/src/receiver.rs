@@ -9,6 +9,7 @@ use crate::trust::TrustStore;
 use crate::udp_probe::bind_udp;
 use crate::{EngineState, JitterSettings, LatencyBreakdown, MultiDevicePolicy, Status};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use driftless_core::conceal::Concealer;
 use driftless_core::crypto::{MediaCipher, MEDIA_KEY_LEN};
 use driftless_core::dsp::{AudioResampler, OutputSafety};
 use driftless_core::pcm::compute_rms_peak_dbfs;
@@ -181,6 +182,7 @@ struct Dsp {
     resampler: AudioResampler,
     input: Vec<f32>,
     output: Vec<f32>,
+    concealer: Concealer,
     mute_gain: f32,
 }
 
@@ -205,6 +207,7 @@ impl Dsp {
             resampler,
             input: vec![0.0; input_capacity],
             output: vec![0.0; chunk * CHANNELS],
+            concealer: Concealer::new(src_rate),
             mute_gain: 1.0,
         })
     }
@@ -254,6 +257,10 @@ pub(super) fn start(
     });
     let (ready, waiting) = mpsc::sync_channel(1);
     let worker = Worker::spawn("audio-receiver-control", move |stop| {
+        // Over USB this thread also reads the framed TCP media stream, so late wake-ups show up as
+        // bursty packet arrival and extra buffering.
+        #[cfg(target_os = "android")]
+        let _ = driftless_platform_android::raise_audio_thread_priority();
         let result = run(&listener, udp, udp_port, &config, &receiver, stop, &ready);
         if let Err(error) = result {
             let _ = ready.try_send(Err(io::Error::new(error.kind(), error.to_string())));
@@ -304,6 +311,9 @@ fn run(
         let receiver = Arc::clone(receiver);
         let (headless_rate, try_exclusive) = (config.headless_sink_rate, config.try_exclusive);
         Worker::spawn("audio-dsp", move |stop| {
+            // The DSP loop refills an 8 ms AAudio ring; any scheduling stall becomes an underrun.
+            #[cfg(target_os = "android")]
+            let _ = driftless_platform_android::raise_audio_thread_priority();
             let mut sink = match Sink::open(headless_rate, try_exclusive, 2048) {
                 Ok(sink) => sink,
                 Err(error) => {
@@ -331,6 +341,8 @@ fn run(
     let media = {
         let receiver = Arc::clone(receiver);
         Worker::spawn("audio-udp-rx", move |stop| {
+            #[cfg(target_os = "android")]
+            let _ = driftless_platform_android::raise_audio_thread_priority();
             receive_media(&udp, &receiver, session_rx, packet_tx, stop)
         })?
     };
@@ -546,11 +558,7 @@ fn control_session(
                         Ok(prepared) => {
                             let adaptive_enabled =
                                 receiver.jitter_settings.adaptive.load(Ordering::Relaxed);
-                            let base_target_ms = media_base_target(
-                                receiver.target(),
-                                media_transport,
-                                adaptive_enabled,
-                            );
+                            let base_target_ms = receiver.target();
                             let mut adaptive = AdaptiveJitterController::for_transport(
                                 base_target_ms,
                                 adaptive_enabled,
@@ -1057,14 +1065,6 @@ fn decode_media_packet(
     Some(received)
 }
 
-fn media_base_target(target: f64, media_transport: MediaTransport, adaptive_enabled: bool) -> f64 {
-    if media_transport == MediaTransport::TcpFramed && adaptive_enabled {
-        target.min(8.0)
-    } else {
-        target
-    }
-}
-
 fn run_dsp(
     receiver: &Receiver,
     sink: &mut Sink,
@@ -1148,7 +1148,6 @@ fn run_dsp(
                     }
                 }
                 let adaptive_enabled = receiver.jitter_settings.adaptive.load(Ordering::Relaxed);
-                let target = media_base_target(target, session.media_transport, adaptive_enabled);
                 if session.base_target_ms != target {
                     session.base_target_ms = target;
                     session.adaptive.set_base_target_ms(target);
@@ -1245,31 +1244,48 @@ fn process_audio(receiver: &Receiver, sink: &mut Sink, dsp: &mut Dsp, dt: f64) -
             let available = session.jitter.buffered_frames();
             let in_frames = dsp.resampler.input_frames_next();
             let queued = sink.queued_frames();
-            if available < in_frames && (queued != 0 || !session.jitter.is_playing()) {
-                if queued == 0 {
-                    sink.set_playing(false);
-                }
-                break;
-            }
             let in_count = in_frames * CHANNELS;
-            match session.jitter.pop_frames(&mut dsp.input[..in_count]) {
-                PopResult::Playing => {}
-                PopResult::Buffering => {
+            // After a dry-out, wait for two blocks so a trickle does not alternate with the repeat.
+            let wanted = if dsp.concealer.in_episode() {
+                in_frames * 2
+            } else {
+                in_frames
+            };
+            if available < wanted && session.jitter.is_playing() && dsp.concealer.can_conceal() {
+                if queued >= sink.info.burst {
+                    break;
+                }
+                if !dsp.concealer.in_episode() {
+                    session.jitter.note_concealment();
+                }
+                dsp.concealer.conceal(&mut dsp.input[..in_count]);
+                in_count
+            } else {
+                if available < in_frames && (queued != 0 || !session.jitter.is_playing()) {
                     if queued == 0 {
                         sink.set_playing(false);
                     }
                     break;
                 }
-                PopResult::Underrun => {
-                    session.drift.on_underrun();
-                    dsp.resampler.reset();
-                    if queued == 0 {
-                        sink.set_playing(false);
+                match session.jitter.pop_frames(&mut dsp.input[..in_count]) {
+                    PopResult::Playing => dsp.concealer.observe(&mut dsp.input[..in_count]),
+                    PopResult::Buffering => {
+                        if queued == 0 {
+                            sink.set_playing(false);
+                        }
+                        break;
                     }
-                    break;
+                    PopResult::Underrun => {
+                        session.drift.on_underrun();
+                        dsp.resampler.reset();
+                        if queued == 0 {
+                            sink.set_playing(false);
+                        }
+                        break;
+                    }
                 }
+                in_count
             }
-            in_count
         };
         let (consumed, produced) = dsp
             .resampler

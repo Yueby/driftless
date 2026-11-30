@@ -1805,7 +1805,8 @@ mod streaming_tests {
             assert!(!snapshot.redundancy_active);
             assert!(!snapshot.qos_active);
         }
-        assert_eq!(received.adaptive_target_ms, 8.0);
+        // USB keeps the user's buffer target; capping it at 8 ms starved the jitter buffer.
+        assert_eq!(received.adaptive_target_ms, 24.0);
         assert!(received.peak_dbfs > -30.0);
         sender.stop().unwrap();
         receiver.stop().unwrap();
