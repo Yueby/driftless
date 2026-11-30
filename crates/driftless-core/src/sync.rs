@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::pcm::{sanitize, unpack_wire_to_f32};
-use crate::protocol::{flags, AudioFormat, MediaHeader, MAX_SAFE_UDP_PAYLOAD};
+use crate::protocol::{flags, AudioFormat, MediaHeader, MediaTransport, MAX_SAFE_UDP_PAYLOAD};
 use crate::stats::{JitterReport, JitterStatsTracker};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -37,6 +37,8 @@ const SLOT_COUNT: usize = 256;
 const SLOT_SAMPLES: usize = MAX_SAFE_UDP_PAYLOAD / 2;
 const PLC_HISTORY_FRAMES: usize = 192;
 const PLC_CHANNELS: usize = 2;
+const STARVATION_SECS: f64 = 0.006;
+const TRIM_FADE_DIVISOR: usize = 200; // Five milliseconds at the source rate.
 
 struct Slot {
     seq: Option<u32>,
@@ -56,7 +58,7 @@ pub enum PushResult {
 pub enum PopResult {
     Buffering,
     Playing,
-    /// Playback emptied the buffer. Any unwritten tail was filled with zeros.
+    /// The queue could not fill the request. The unwritten tail is zeroed.
     Underrun,
 }
 
@@ -75,7 +77,13 @@ pub struct JitterBuffer {
     plc_history_frames: usize,
     plc_write_frame: usize,
     underruns: u64,
+    starvation_wait_secs: Option<f64>,
+    starvations: u64,
     overruns: u64,
+    hard_drops: u64,
+    pending_trim: Option<usize>,
+    trim_fade_from: [f32; SLOT_SAMPLES],
+    trim_fade_remaining: usize,
     concealed_packets: u64,
     redundancy_recovered: u64,
     stats: JitterStatsTracker,
@@ -103,7 +111,13 @@ impl JitterBuffer {
             plc_history_frames: 0,
             plc_write_frame: 0,
             underruns: 0,
+            starvation_wait_secs: None,
+            starvations: 0,
             overruns: 0,
+            hard_drops: 0,
+            pending_trim: None,
+            trim_fade_from: [0.0; SLOT_SAMPLES],
+            trim_fade_remaining: 0,
             concealed_packets: 0,
             redundancy_recovered: 0,
             stats: JitterStatsTracker::bounded(SLOT_COUNT),
@@ -124,7 +138,12 @@ impl JitterBuffer {
         self.set_target_buffer_ms(target_buffer_ms);
         self.clear_plc_history();
         self.underruns = 0;
+        self.starvation_wait_secs = None;
+        self.starvations = 0;
         self.overruns = 0;
+        self.hard_drops = 0;
+        self.pending_trim = None;
+        self.trim_fade_remaining = 0;
         self.concealed_packets = 0;
         self.redundancy_recovered = 0;
         self.stats.reset();
@@ -183,7 +202,8 @@ impl JitterBuffer {
             return PushResult::TooOld;
         }
         if distance >= SLOT_COUNT as i32 {
-            self.advance_for_overflow(read_seq, distance as usize - SLOT_COUNT + 1);
+            self.discard_oldest(read_seq, distance as usize - SLOT_COUNT + 1);
+            self.trim_fade_remaining = 0;
             if self.buffered_frames == 0 {
                 self.read_seq = Some(seq);
             }
@@ -199,6 +219,7 @@ impl JitterBuffer {
         }
         slot.seq = Some(seq);
         self.buffered_frames += packet_frames;
+        self.starvation_wait_secs = None;
         if header.flags & flags::DUPLICATE != 0 {
             self.redundancy_recovered += 1;
         }
@@ -206,7 +227,7 @@ impl JitterBuffer {
         PushResult::Accepted
     }
 
-    fn advance_for_overflow(&mut self, read_seq: u32, advance: usize) {
+    fn discard_oldest(&mut self, read_seq: u32, advance: usize) {
         let packet_frames = usize::from(self.format.frames_per_packet);
         for offset in 0..advance.min(SLOT_COUNT) {
             let slot = &mut self.slots[slot_index(read_seq.wrapping_add(offset as u32))];
@@ -220,6 +241,49 @@ impl JitterBuffer {
         self.can_prepend = false;
         self.clear_plc_history();
         self.overruns += 1;
+    }
+
+    fn trim_oldest(&mut self, keep_frames: usize) {
+        let seq = self.read_seq.unwrap();
+        let packet_frames = usize::from(self.format.frames_per_packet);
+        let mut removable = self.buffered_frames.saturating_sub(keep_frames);
+        if removable < packet_frames {
+            return;
+        }
+        let mut advance = 0;
+        for offset in 0..SLOT_COUNT {
+            let candidate = seq.wrapping_add(offset as u32);
+            if self.slots[slot_index(candidate)].seq == Some(candidate) {
+                if removable < packet_frames {
+                    break;
+                }
+                removable -= packet_frames;
+                advance = offset + 1;
+            }
+        }
+        // A hole immediately after the splice would spend the reserve on PLC.
+        let contiguous_packets = (advance..SLOT_COUNT)
+            .take_while(|&offset| {
+                let candidate = seq.wrapping_add(offset as u32);
+                self.slots[slot_index(candidate)].seq == Some(candidate)
+            })
+            .count();
+        if advance == 0 || contiguous_packets * packet_frames < keep_frames {
+            return;
+        }
+        let channels = usize::from(self.format.channels);
+        let start = (self.plc_write_frame + PLC_HISTORY_FRAMES - 1) % PLC_HISTORY_FRAMES;
+        let fade_from = &mut self.trim_fade_from[..channels];
+        if self.plc_history_frames == 0 {
+            fade_from.fill(0.0);
+        } else if channels <= PLC_CHANNELS {
+            fade_from.copy_from_slice(&self.plc_history[start * PLC_CHANNELS..][..channels]);
+        } else {
+            fade_from.copy_from_slice(&self.last_frame[..channels]);
+        }
+        self.trim_fade_remaining = (self.format.sample_rate as usize).div_ceil(TRIM_FADE_DIVISOR);
+        self.discard_oldest(seq, advance);
+        self.hard_drops += 1;
     }
 
     pub fn pop_frames(&mut self, out_interleaved: &mut [f32]) -> PopResult {
@@ -236,6 +300,11 @@ impl JitterBuffer {
         let packet_frames = usize::from(self.format.frames_per_packet);
         let mut written = 0;
         while self.buffered_frames != 0 && out_interleaved.len() - written >= channels {
+            if self.read_offset == 0 {
+                if let Some(keep_frames) = self.pending_trim.take() {
+                    self.trim_oldest(keep_frames);
+                }
+            }
             let seq = self.read_seq.unwrap();
             let slot = &self.slots[slot_index(seq)];
             let present = slot.seq == Some(seq);
@@ -254,6 +323,19 @@ impl JitterBuffer {
                 }
                 self.conceal_frames(out, channels, packet_frames);
             }
+            if self.trim_fade_remaining != 0 {
+                let fade_frames = (self.format.sample_rate as usize).div_ceil(TRIM_FADE_DIVISOR);
+                for frame in out
+                    .chunks_exact_mut(channels)
+                    .take(self.trim_fade_remaining)
+                {
+                    let gain = 1.0 - self.trim_fade_remaining as f32 / fade_frames as f32;
+                    for (sample, &previous) in frame.iter_mut().zip(&self.trim_fade_from) {
+                        *sample = previous * (1.0 - gain) + *sample * gain;
+                    }
+                    self.trim_fade_remaining -= 1;
+                }
+            }
             self.read_offset += frames;
             written += count;
             if self.read_offset == packet_frames {
@@ -266,9 +348,13 @@ impl JitterBuffer {
                 self.read_offset = 0;
             }
         }
-        if self.buffered_frames == 0 {
+        // A complete block remains playable even when it used the last queued frame.
+        if self.buffered_frames == 0 && out_interleaved.len() - written >= channels {
             self.buffering = true;
             self.underruns += 1;
+            self.starvation_wait_secs = Some(0.0);
+            self.pending_trim = None;
+            self.trim_fade_remaining = 0;
             self.clear_plc_history();
             return PopResult::Underrun;
         }
@@ -345,8 +431,27 @@ impl JitterBuffer {
         self.underruns
     }
 
+    /// An underflow only counts for target adaptation if the packet queue stays dry.
+    fn update_starvations(&mut self, dt_secs: f64) -> u64 {
+        if !dt_secs.is_finite() || dt_secs <= 0.0 {
+            return self.starvations;
+        }
+        if let Some(wait) = &mut self.starvation_wait_secs {
+            *wait += dt_secs;
+            if *wait >= STARVATION_SECS {
+                self.starvations += 1;
+                self.starvation_wait_secs = None;
+            }
+        }
+        self.starvations
+    }
+
     pub fn overruns(&self) -> u64 {
         self.overruns
+    }
+
+    pub fn hard_drops(&self) -> u64 {
+        self.hard_drops
     }
 
     pub fn concealed_packets(&self) -> u64 {
@@ -374,22 +479,33 @@ const JITTER_HEADROOM: f64 = 1.6;
 const JITTER_CLEAN_SECS: f64 = 2.0;
 const JITTER_DECAY_INTERVAL_SECS: f64 = 0.25;
 const JITTER_DECAY_STEP_MS: f64 = 2.0;
+const STARVATION_HOLD_SECS: f64 = 15.0;
+const STARVATION_BOOST_MS: f64 = 16.0;
+const STARVATION_DECAY_MS_PER_SEC: f64 = 2.0;
 
 pub struct AdaptiveJitterController {
+    transport: MediaTransport,
     base_target_ms: f64,
     enabled: bool,
     screen_off: bool,
     effective_target_ms: f64,
     last_underruns: u64,
     last_jitter_p99_ms: f64,
+    starvation_floor_ms: f64,
+    starvation_calm_secs: f64,
     clean_secs: f64,
     step_down_cooldown_secs: f64,
 }
 
 impl AdaptiveJitterController {
     pub fn new(base_target_ms: f64, enabled: bool) -> Self {
+        Self::for_transport(base_target_ms, enabled, MediaTransport::Udp)
+    }
+
+    pub fn for_transport(base_target_ms: f64, enabled: bool, transport: MediaTransport) -> Self {
         let base_target_ms = valid_target_ms(base_target_ms);
         Self {
+            transport,
             base_target_ms,
             enabled,
             screen_off: false,
@@ -400,6 +516,8 @@ impl AdaptiveJitterController {
             },
             last_underruns: 0,
             last_jitter_p99_ms: 0.0,
+            starvation_floor_ms: 0.0,
+            starvation_calm_secs: STARVATION_HOLD_SECS,
             clean_secs: 0.0,
             step_down_cooldown_secs: 0.0,
         }
@@ -421,6 +539,8 @@ impl AdaptiveJitterController {
         }
         self.enabled = enabled;
         self.effective_target_ms = self.floor_ms();
+        self.starvation_floor_ms = 0.0;
+        self.starvation_calm_secs = STARVATION_HOLD_SECS;
         self.clean_secs = 0.0;
         self.step_down_cooldown_secs = 0.0;
     }
@@ -464,6 +584,10 @@ impl AdaptiveJitterController {
         self.enabled
     }
 
+    pub fn catch_up_enabled(&self) -> bool {
+        self.enabled && self.transport == MediaTransport::Udp
+    }
+
     pub fn is_screen_off(&self) -> bool {
         self.screen_off
     }
@@ -476,6 +600,21 @@ impl AdaptiveJitterController {
         }
     }
 
+    pub fn update_playout(
+        &mut self,
+        dt_secs: f64,
+        jitter_p99_ms: f64,
+        buffer: &mut JitterBuffer,
+        output_underruns: u64,
+    ) -> f64 {
+        let underruns = match self.transport {
+            MediaTransport::Udp => buffer.update_starvations(dt_secs),
+            MediaTransport::TcpFramed => buffer.underruns() + output_underruns,
+        };
+        self.update(dt_secs, jitter_p99_ms, underruns)
+    }
+
+    /// Updates the target using a cumulative count of playout failures relevant to the transport.
     pub fn update(&mut self, dt_secs: f64, jitter_p99_ms: f64, total_underruns: u64) -> f64 {
         if !self.enabled {
             self.last_underruns = total_underruns;
@@ -494,8 +633,27 @@ impl AdaptiveJitterController {
         let delta = total_underruns.saturating_sub(self.last_underruns);
         self.last_underruns = total_underruns;
         if delta != 0 {
-            self.effective_target_ms =
-                (self.effective_target_ms + 6.0 * delta.min(3) as f64).min(MAX_ADAPTIVE_TARGET_MS);
+            let events = delta.min(3) as f64;
+            let raised = match self.transport {
+                MediaTransport::TcpFramed => {
+                    (self.effective_target_ms + 6.0 * events).min(MAX_ADAPTIVE_TARGET_MS)
+                }
+                MediaTransport::Udp => {
+                    // Remember dry-outs separately from transient p99-driven increases.
+                    self.starvation_floor_ms = (self.starvation_floor_ms.max(floor)
+                        + STARVATION_BOOST_MS * events)
+                        .min(MAX_ADAPTIVE_TARGET_MS);
+                    self.starvation_calm_secs = 0.0;
+                    self.starvation_floor_ms
+                }
+            };
+            self.effective_target_ms = self.effective_target_ms.max(raised);
+        } else if self.starvation_floor_ms > 0.0 {
+            let held = (STARVATION_HOLD_SECS - self.starvation_calm_secs).clamp(0.0, dt_secs);
+            self.starvation_calm_secs += held;
+            self.starvation_floor_ms = (self.starvation_floor_ms
+                - STARVATION_DECAY_MS_PER_SEC * (dt_secs - held))
+                .max(0.0);
         }
         let before_jitter = self.effective_target_ms;
         self.effective_target_ms = self.target_for_jitter(before_jitter);
@@ -506,7 +664,7 @@ impl AdaptiveJitterController {
         } else {
             // Decay toward the target the recent jitter would require from the floor.
             // This lets steady jitter compatible with the floor finish the decay.
-            let decay_floor = self.target_for_jitter(floor);
+            let decay_floor = self.target_for_jitter(floor).max(self.starvation_floor_ms);
             // Count only time beyond the clean window toward the first decay step.
             let decay_time = dt_secs - (JITTER_CLEAN_SECS - self.clean_secs).clamp(0.0, dt_secs);
             self.clean_secs = (self.clean_secs + dt_secs).min(JITTER_CLEAN_SECS);
@@ -526,6 +684,12 @@ impl AdaptiveJitterController {
 
 const ENVELOPE_WINDOWS: usize = 16;
 const ENVELOPE_WINDOW_US: f64 = 1_000_000.0;
+const CATCH_UP_START_MS: f64 = 6.0;
+const CATCH_UP_STOP_MS: f64 = 2.0;
+const CATCH_UP_CONFIRM_SECS: f64 = 1.0;
+const CATCH_UP_MAX_PPM: f64 = 15_000.0;
+const CATCH_UP_SLEW_PPM_PER_SEC: f64 = 15_000.0;
+const HARD_CAP_MARGIN_MS: f64 = 36.0;
 
 #[derive(Clone, Copy)]
 struct EnvelopePoint {
@@ -548,6 +712,11 @@ pub struct ClockDriftController {
     filtered_error_ms: f64,
     integral_ppm: f64,
     elapsed_secs: f64,
+    excess_secs: f64,
+    catch_up_error_ms: f64,
+    catch_up_active: bool,
+    catch_up_ppm: f64,
+    last_hard_drops: u64,
 }
 
 impl ClockDriftController {
@@ -567,6 +736,11 @@ impl ClockDriftController {
             filtered_error_ms: 0.0,
             integral_ppm: 0.0,
             elapsed_secs: 0.0,
+            excess_secs: 0.0,
+            catch_up_error_ms: 0.0,
+            catch_up_active: false,
+            catch_up_ppm: 0.0,
+            last_hard_drops: 0,
         }
     }
 
@@ -575,8 +749,11 @@ impl ClockDriftController {
     }
 
     pub fn set_target_buffer_ms(&mut self, target_buffer_ms: f64) {
-        self.target_buffer_ms = valid_target_ms(target_buffer_ms);
-        self.on_underrun();
+        let target_buffer_ms = valid_target_ms(target_buffer_ms);
+        self.catch_up_error_ms += self.target_buffer_ms - target_buffer_ms;
+        self.target_buffer_ms = target_buffer_ms;
+        self.filtered_error_ms = 0.0;
+        self.integral_ppm = 0.0;
     }
 
     pub fn observe_packet(&mut self, sample_counter: u64, arrival_us: u64) {
@@ -635,10 +812,73 @@ impl ClockDriftController {
         }
     }
 
+    /// Adjusts playout based on the combined jitter and output queues.
+    pub fn update_playout(
+        &mut self,
+        jitter: &mut JitterBuffer,
+        output_queue_ms: f64,
+        input_block_frames: usize,
+        dt_secs: f64,
+        catch_up: bool,
+    ) -> f64 {
+        let total_ms = jitter.buffered_ms() + output_queue_ms;
+        if !total_ms.is_finite() || !dt_secs.is_finite() || dt_secs <= 0.0 {
+            return self.relative_ratio();
+        }
+        jitter.pending_trim = None;
+        if self.last_hard_drops != jitter.hard_drops() {
+            self.last_hard_drops = jitter.hard_drops();
+            self.reset_catch_up_detection();
+        }
+        let mut requested_ppm = 0.0;
+        if catch_up && jitter.is_playing() {
+            let hard_cap_ms =
+                (self.target_buffer_ms * 1.5).max(self.target_buffer_ms + HARD_CAP_MARGIN_MS);
+            if total_ms > hard_cap_ms {
+                let keep_ms = (self.target_buffer_ms * 1.1 - output_queue_ms).max(0.0);
+                let keep_frames = (keep_ms * f64::from(self.src_rate) / 1_000.0).ceil() as usize;
+                jitter.pending_trim = Some(
+                    keep_frames
+                        .max(input_block_frames.saturating_mul(2))
+                        .max(usize::from(jitter.format.frames_per_packet)),
+                );
+            }
+            let error_ms = total_ms - self.target_buffer_ms;
+            let alpha = -(-dt_secs / 0.5).exp_m1();
+            self.catch_up_error_ms += alpha * (error_ms - self.catch_up_error_ms);
+            if error_ms > CATCH_UP_START_MS {
+                self.excess_secs = (self.excess_secs + dt_secs).min(CATCH_UP_CONFIRM_SECS);
+            } else {
+                self.excess_secs = 0.0;
+            }
+            self.catch_up_active = self.excess_secs >= CATCH_UP_CONFIRM_SECS
+                || (self.catch_up_active && self.catch_up_error_ms > CATCH_UP_STOP_MS);
+            if self.catch_up_active {
+                requested_ppm = ((self.catch_up_error_ms - CATCH_UP_STOP_MS) * 2_000.0)
+                    .clamp(0.0, CATCH_UP_MAX_PPM);
+            }
+        } else {
+            self.reset_catch_up_detection();
+        }
+        let slew = CATCH_UP_SLEW_PPM_PER_SEC * dt_secs;
+        self.catch_up_ppm += (requested_ppm - self.catch_up_ppm).clamp(-slew, slew);
+        self.update_buffer_level(total_ms, dt_secs)
+    }
+
+    fn reset_catch_up_detection(&mut self) {
+        self.excess_secs = 0.0;
+        self.catch_up_error_ms = 0.0;
+        self.catch_up_active = false;
+    }
+
+    pub fn is_catching_up(&self) -> bool {
+        self.catch_up_ppm > 0.0
+    }
+
     /// Returns a correction relative to the nominal ratio dst_rate / src_rate.
     pub fn update_buffer_level(&mut self, total_buffered_ms: f64, dt_secs: f64) -> f64 {
         if !total_buffered_ms.is_finite() || !dt_secs.is_finite() || dt_secs <= 0.0 {
-            return 1.0 / (1.0 + self.applied_ppm * 1e-6);
+            return self.relative_ratio();
         }
         self.elapsed_secs += dt_secs;
         let acquiring = self.elapsed_secs < 3.0;
@@ -663,16 +903,21 @@ impl ClockDriftController {
             self.applied_ppm = self.applied_ppm.clamp(-limit, limit);
             self.applied_ppm += (requested - self.applied_ppm).clamp(-slew, slew);
         }
-        1.0 / (1.0 + self.applied_ppm * 1e-6)
+        self.relative_ratio()
+    }
+
+    fn relative_ratio(&self) -> f64 {
+        1.0 / (1.0 + self.drift_ppm() * 1e-6)
     }
 
     pub fn on_underrun(&mut self) {
         self.filtered_error_ms = 0.0;
         self.integral_ppm = 0.0;
+        self.reset_catch_up_detection();
     }
 
     pub fn drift_ppm(&self) -> f64 {
-        self.applied_ppm
+        (self.applied_ppm + self.catch_up_ppm).min(CATCH_UP_MAX_PPM)
     }
 
     pub fn estimated_skew_ppm(&self) -> f64 {
@@ -743,7 +988,7 @@ impl ClockOffsetEstimator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{MediaTransport, SampleFormat};
+    use crate::protocol::SampleFormat;
     use crate::stats::RecentJitter;
 
     const FORMAT: AudioFormat = AudioFormat {
@@ -787,8 +1032,10 @@ mod tests {
         assert_eq!(buffer.buffered_ms(), 2.0);
         assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
         assert_eq!(out, [-0.25; 8]);
-        assert_eq!(buffer.pop_frames(&mut out), PopResult::Underrun);
+        assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
         assert_eq!(out, [0.5; 8]);
+        assert_eq!(buffer.underruns(), 0);
+        assert_eq!(buffer.pop_frames(&mut out), PopResult::Underrun);
         assert_eq!(buffer.underruns(), 1);
         assert!(!buffer.is_playing());
         assert_eq!(push(&mut buffer, u32::MAX, 1.0), PushResult::TooOld);
@@ -828,12 +1075,13 @@ mod tests {
             .iter()
             .all(|sample| (*sample - 0.426_776_7).abs() < 1e-6));
         assert_eq!(push(&mut buffer, 1, 1.0), PushResult::TooOld);
-        assert_eq!(buffer.pop_frames(&mut out), PopResult::Underrun);
+        assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
         assert!(out[..2].iter().all(|sample| (*sample - 0.25).abs() < 1e-6));
         assert!(out[2..4]
             .iter()
             .all(|sample| (*sample - 0.073_223_3).abs() < 1e-6));
         assert_eq!(&out[4..], &[0.0; 8]);
+        assert_eq!(buffer.underruns(), 0);
         assert_eq!(buffer.concealed_packets(), 1);
         assert_eq!(buffer.jitter_report().packets_lost, 1);
     }
@@ -917,23 +1165,24 @@ mod tests {
     #[test]
     fn adaptive_target_attacks_on_loss_and_jitter_with_a_hard_limit() {
         let mut controller = AdaptiveJitterController::new(16.0, true);
-        assert_eq!(controller.update(1.0, 0.0, 1), 22.0);
-        assert_eq!(controller.update(1.0, 20.0, 1), 32.0);
-        assert_eq!(controller.update(1.0, 0.0, 11), 50.0);
-        assert_eq!(controller.update(1.0, 100.0, 11), 60.0);
+        assert_eq!(controller.update(1.0, 0.0, 1), 32.0);
+        assert_eq!(controller.update(1.0, 25.0, 1), 40.0);
+        assert_eq!(controller.update(1.0, 0.0, 11), 60.0);
         assert_eq!(controller.update(1.0, 0.0, 12), 60.0);
         assert_eq!(controller.update(f64::NAN, 0.0, 13), 60.0);
     }
 
     #[test]
-    fn adaptive_target_decays_in_steps_after_a_clean_window() {
+    fn adaptive_target_remembers_starvation_then_decays_to_the_base() {
         let mut controller = AdaptiveJitterController::new(16.0, true);
-        assert_eq!(controller.update(1.0, 0.0, 1), 22.0);
-        assert_eq!(controller.update(2.0, 0.0, 1), 22.0);
-        assert_eq!(controller.update(0.125, 0.0, 1), 22.0);
-        assert_eq!(controller.update(0.125, 0.0, 1), 20.0);
-        assert_eq!(controller.update(0.25, f64::NAN, 1), 18.0);
-        assert_eq!(controller.update(0.25, 0.0, 1), 16.0);
+        assert_eq!(controller.update(1.0, 0.0, 1), 32.0);
+        assert_eq!(controller.update(1.0, 25.0, 1), 40.0);
+        assert_eq!(controller.update(2.0, 0.0, 1), 40.0);
+        assert_eq!(controller.update(0.125, 0.0, 1), 40.0);
+        assert_eq!(controller.update(0.125, 0.0, 1), 38.0);
+        assert_eq!(controller.update(11.75, 0.0, 1), 32.0);
+        assert_eq!(controller.update(0.25, f64::NAN, 1), 31.5);
+        assert_eq!(controller.update(7.75, 0.0, 1), 16.0);
     }
 
     #[test]
@@ -972,7 +1221,8 @@ mod tests {
     #[test]
     fn tcp_batched_arrivals_do_not_raise_target() {
         let floor = 8.0;
-        let mut controller = AdaptiveJitterController::new(floor, true);
+        let mut controller =
+            AdaptiveJitterController::for_transport(floor, true, MediaTransport::TcpFramed);
         let mut jitter = RecentJitter::default();
         for batch in 0..=600 {
             let stall_us = if batch == 600 { 80_000 } else { 0 };
@@ -1010,9 +1260,9 @@ mod tests {
         assert!(!controller.is_screen_off());
         assert_eq!(controller.effective_target_ms(), 16.0);
         controller.set_screen_off(true);
-        assert_eq!(controller.update(1.0, 0.0, 1), 38.0);
+        assert_eq!(controller.update(1.0, 0.0, 1), 48.0);
         controller.set_screen_off(false);
-        assert_eq!(controller.effective_target_ms(), 38.0);
+        assert_eq!(controller.effective_target_ms(), 48.0);
     }
 
     #[test]
@@ -1057,10 +1307,62 @@ mod tests {
         assert_eq!(push(&mut buffer, 1, 0.25), PushResult::Accepted);
         assert_eq!(push(&mut buffer, 1_000, 0.75), PushResult::Accepted);
         let mut out = [0.0; 8];
-        assert_eq!(buffer.pop_frames(&mut out), PopResult::Underrun);
+        assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
         assert_eq!(out, [0.75; 8]);
         assert_eq!(buffer.overruns(), 1);
         assert_eq!(buffer.concealed_packets(), 0);
+    }
+
+    #[test]
+    fn only_sustained_dry_out_counts_as_starvation() {
+        let mut buffer = JitterBuffer::new(FORMAT, 3, 1.0);
+        let mut out = [0.0; 10];
+        push(&mut buffer, 0, 0.5);
+        assert_eq!(buffer.pop_frames(&mut out), PopResult::Underrun);
+        assert_eq!(buffer.update_starvations(0.004), 0);
+        push(&mut buffer, 1, 0.5);
+        assert_eq!(buffer.update_starvations(0.004), 0);
+        assert_eq!(buffer.pop_frames(&mut out), PopResult::Underrun);
+        assert_eq!(buffer.update_starvations(0.003), 0);
+        assert_eq!(buffer.update_starvations(0.003), 1);
+        assert_eq!(buffer.update_starvations(0.030), 1);
+        assert_eq!(buffer.underruns(), 2);
+    }
+
+    #[test]
+    fn hard_trim_preserves_partial_packet_and_fades_the_splice() {
+        let mut buffer = JitterBuffer::new(FORMAT, 3, 2.0);
+        push(&mut buffer, 0, -0.5);
+        for seq in 1..48 {
+            push(&mut buffer, seq, 0.5);
+        }
+        assert_eq!(buffer.pop_frames(&mut [0.0; 2]), PopResult::Playing);
+        let mut drift = ClockDriftController::new(4_000, 4_000, 2.0);
+        drift.update_playout(&mut buffer, 0.0, 4, 0.001, true);
+        let mut out = [0.0; 8];
+        assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
+        assert_eq!(out, [-0.5; 8]);
+        assert_eq!(buffer.buffered_frames(), 11);
+        assert_eq!((buffer.overruns(), buffer.hard_drops()), (1, 1));
+        assert_eq!(push(&mut buffer, 1, 0.5), PushResult::TooOld);
+        assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
+        assert!(out[0] > -0.5 && out[6] > out[0] && out[6] < 0.5);
+        assert_eq!(buffer.underruns(), 0);
+    }
+
+    #[test]
+    fn hard_trim_requires_a_contiguous_reserve() {
+        let mut buffer = JitterBuffer::new(FORMAT, 3, 2.0);
+        for seq in (0..48).filter(|&seq| seq != 46) {
+            push(&mut buffer, seq, 0.5);
+        }
+        let mut out = [0.0; 8];
+        assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
+        let mut drift = ClockDriftController::new(4_000, 4_000, 2.0);
+        drift.update_playout(&mut buffer, 0.0, 4, 0.001, true);
+        assert_eq!(buffer.pop_frames(&mut out), PopResult::Playing);
+        assert_eq!(buffer.buffered_frames(), 45 * 4);
+        assert_eq!((buffer.overruns(), buffer.hard_drops()), (0, 0));
     }
 
     #[test]

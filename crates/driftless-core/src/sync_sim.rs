@@ -197,12 +197,22 @@ struct Report {
     underruns: u64,
     lost: u64,
     late: u64,
+    catch_up_secs: f64,
+    hard_drops: u64,
 }
 
 fn simulate(input: &Input) -> Report {
+    simulate_observing(input, |_, _, _| {})
+}
+
+fn simulate_observing(input: &Input, mut observe: impl FnMut(u64, f64, f64)) -> Report {
     let config = input.config;
     let frame_ms = |frames: usize, rate: u32| frames as f64 * 1_000.0 / f64::from(rate);
-    let mut adaptive = AdaptiveJitterController::new(config.base_target_ms, config.adaptive);
+    let mut adaptive = AdaptiveJitterController::for_transport(
+        config.base_target_ms,
+        config.adaptive,
+        config.transport,
+    );
     adaptive.set_screen_off(config.screen_off);
     let mut applied = adaptive.effective_target_ms();
     let mut buffer = JitterBuffer::new(config.format, 1, applied);
@@ -212,6 +222,7 @@ fn simulate(input: &Input) -> Report {
     let mut arrival = input.arrivals.iter().peekable();
     let mut p99 = 0.0;
     let mut late = 0;
+    let mut catch_up_secs = 0.0;
     let mut depths = Vec::new();
     let mut target_sum = 0.0;
     let mut sink_frames = 0;
@@ -248,7 +259,7 @@ fn simulate(input: &Input) -> Report {
             p99 = recent.sample_ms(now);
         }
         let dt = TICK_US as f64 / 1_000_000.0;
-        let effective = adaptive.update(dt, p99, buffer.underruns() + sink_underruns);
+        let effective = adaptive.update_playout(dt, p99, &mut buffer, sink_underruns);
         if (effective - applied).abs() >= 0.5
             || (effective != applied && effective == adaptive.floor_ms())
         {
@@ -258,7 +269,16 @@ fn simulate(input: &Input) -> Report {
         }
         let depth =
             |buffer: &JitterBuffer, sink| buffer.buffered_ms() + frame_ms(sink, config.output_rate);
-        let ratio = drift.update_buffer_level(depth(&buffer, sink_frames), dt);
+        let ratio = drift.update_playout(
+            &mut buffer,
+            frame_ms(sink_frames, config.output_rate),
+            (out_block * config.format.sample_rate as usize).div_ceil(config.output_rate as usize),
+            dt,
+            adaptive.catch_up_enabled(),
+        );
+        if drift.is_catching_up() {
+            catch_up_secs += dt;
+        }
         // Model ASRC frame accounting at the requested ratio. Skip the waveform
         // convolution, whose hardware-independent group delay is outside these depths.
         while sink_frames < ring_target {
@@ -289,7 +309,9 @@ fn simulate(input: &Input) -> Report {
                 }
             }
         }
-        depths.push(depth(&buffer, sink_frames));
+        let buffered_ms = depth(&buffer, sink_frames);
+        observe(now, buffered_ms, applied);
+        depths.push(buffered_ms);
         target_sum += applied;
     }
     depths.sort_unstable_by(f64::total_cmp);
@@ -302,6 +324,8 @@ fn simulate(input: &Input) -> Report {
         underruns: buffer.underruns() + sink_underruns,
         lost: input.lost,
         late,
+        catch_up_secs,
+        hard_drops: buffer.hard_drops(),
     }
 }
 
@@ -455,24 +479,85 @@ fn trace_replay_handles_timestamp_wrap_and_missing_sequences() {
     assert_eq!(simulate(&input).lost, 1);
 }
 
+#[test]
+fn wifi_profiles_keep_latency_and_underruns_bounded() {
+    for (profile, baseline_mean) in [(Wifi::CleanLan, 23.85), (Wifi::Typical, 24.18)] {
+        let report = simulate(&synthetic(profile, 120));
+        assert_eq!(report.underruns, 0, "{}", profile.name());
+        assert!(
+            (report.mean_ms - baseline_mean).abs() <= 1.0,
+            "{}",
+            profile.name()
+        );
+        assert_eq!((report.catch_up_secs, report.hard_drops), (0.0, 0));
+    }
+    let report = simulate(&synthetic(Wifi::Aggregation, 120));
+    assert!(
+        (report.p50_ms - report.mean_target_ms).abs() <= 6.0,
+        "median {:.2} ms, applied mean {:.2} ms",
+        report.p50_ms,
+        report.mean_target_ms
+    );
+    assert!(
+        report.underruns < 21,
+        "bursty underruns: {}",
+        report.underruns
+    );
+}
+
+#[test]
+fn wifi_queue_returns_to_target_after_burst_delivery() {
+    const RELEASE_US: u64 = 3_000_000;
+    for (held_us, recovery_us, expected_hard_drops) in
+        [(25_000, 4_000_000, 0), (40_000, 250_000, 1)]
+    {
+        let mut input = synthetic(Wifi::CleanLan, 9);
+        // Start with a fixed delay on the link, then release the waiting audio
+        // in one batch. The playout queue gains depth with no clock-rate change.
+        for arrival in &mut input.arrivals {
+            if arrival.time < RELEASE_US {
+                arrival.time = (arrival.time + held_us).min(RELEASE_US);
+            }
+        }
+        let mut highest_excess_ms = f64::NEG_INFINITY;
+        let report = simulate_observing(&input, |now, depth, applied| {
+            if now >= RELEASE_US + recovery_us {
+                highest_excess_ms = highest_excess_ms.max(depth - applied);
+            }
+        });
+        // Sampling the full sawtooth includes a whole packet and the output callback phase.
+        assert!(
+            highest_excess_ms <= 7.0,
+            "{held_us} us: {highest_excess_ms:.2} ms excess"
+        );
+        assert_eq!(report.underruns, 0);
+        assert_eq!(report.hard_drops, expected_hard_drops, "{held_us} us");
+        if expected_hard_drops == 0 {
+            assert!(report.catch_up_secs > 0.0);
+        }
+    }
+}
+
 fn print_report(name: &str, report: Report) {
     println!(
-        "| {name:<19} | {:>7.2} | {:>7.2} | {:>7.2} | {:>9.2} | {:>9} | {:>4} | {:>4} |",
+        "| {name:<19} | {:>7.2} | {:>7.2} | {:>7.2} | {:>9.2} | {:>9} | {:>4} | {:>4} | {:>10.2} | {:>10} |",
         report.mean_ms,
         report.p50_ms,
         report.p99_ms,
         report.mean_target_ms,
         report.underruns,
         report.lost,
-        report.late
+        report.late,
+        report.catch_up_secs,
+        report.hard_drops
     );
 }
 
 #[test]
 #[ignore = "prints the 120-second offline jitter baseline and optionally replays a CSV"]
 fn baseline() {
-    println!("| Profile             | Mean ms |  P50 ms |  P99 ms | Target ms | Underruns | Lost | Late |");
-    println!("|---------------------|---------|---------|---------|-----------|-----------|------|------|");
+    println!("| Profile             | Mean ms |  P50 ms |  P99 ms | Target ms | Underruns | Lost | Late | Catch-up s | Hard drops |");
+    println!("|---------------------|---------|---------|---------|-----------|-----------|------|------|------------|------------|");
     for profile in Wifi::ALL {
         print_report(profile.name(), simulate(&synthetic(profile, 120)));
     }

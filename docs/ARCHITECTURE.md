@@ -103,6 +103,9 @@ Missing settings use defaults.
    - Layer 1 (Primary): Estimate sender/receiver clock ratio via linear regression / DLL on `(sample_counter, arrival_time)` using lower-envelope (min-filtered) one-way delay.
    - Layer 2 (Secondary): Low-pass filtered PI (`τ = 1.5 s`, with a deadband) nudges buffer fill toward the target.
    - Clamp drift correction to `±1000 ppm` for the first 3 seconds, then `±500 ppm` with a slew-rate limit.
+   - Adaptive Wi-Fi playout measures jitter-buffer plus output-ring depth. If depth stays more than 6 ms above target for 1 second, a 0.5 s filtered error drives additional ASRC catch-up with a continuous ramp and a 1.5% total speed-up limit. The catch-up tapers toward zero as the filtered excess approaches 2 ms.
+   - Above the larger of 1.5× target and target plus 36 ms, the jitter buffer can skip the oldest whole packets toward 1.1× combined target. It preserves a contiguous reserve of at least two ASRC input blocks, blends across the splice for 5 ms, and counts the splice as an overrun.
+   - The adaptive target keeps the selected base, screen-off boost, and 60 ms ceiling. It uses windowed p99 jitter with the existing 1.6× headroom. A Wi-Fi underrun contributes to the separate starvation floor only if the packet queue stays empty for 6 ms. The floor rises by 16 ms per starvation up to the ceiling, holds for 15 seconds, then falls at 2 ms/s. Jitter-driven increases can decay by 2 ms every 250 ms after a 2-second clean window.
 3. **Single-Stage ASRC** uses preallocated `rubato` 5.1 `Async::new_sinc` with 64 taps, `FixedAsync::Output`, and a nominal ratio of `dst_rate / src_rate` adjusted for drift.
 4. **Output Safety**: Startup 5 ms fade-in; underrun 5 ms fade-out → silence → refill → 5 ms fade-in (preserving learned drift estimate); NaN/subnormal zeroing; `0 dBFS` limiter.
 

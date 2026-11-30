@@ -551,8 +551,11 @@ fn control_session(
                                 media_transport,
                                 adaptive_enabled,
                             );
-                            let mut adaptive =
-                                AdaptiveJitterController::new(base_target_ms, adaptive_enabled);
+                            let mut adaptive = AdaptiveJitterController::for_transport(
+                                base_target_ms,
+                                adaptive_enabled,
+                                media_transport,
+                            );
                             adaptive.set_screen_off(
                                 !tcp_mode
                                     && receiver.jitter_settings.screen_off.load(Ordering::Relaxed),
@@ -1155,15 +1158,16 @@ fn run_dsp(
                     session.media_transport == MediaTransport::Udp
                         && receiver.jitter_settings.screen_off.load(Ordering::Relaxed),
                 );
-                let underruns =
-                    session.jitter.underruns() + sink.underruns().saturating_sub(underrun_baseline);
                 if now >= next_publish {
                     session.adaptive_jitter_ms =
                         session.recent_jitter.sample_ms(now_us(receiver.origin));
                 }
-                let effective = session
-                    .adaptive
-                    .update(dt, session.adaptive_jitter_ms, underruns);
+                let effective = session.adaptive.update_playout(
+                    dt,
+                    session.adaptive_jitter_ms,
+                    &mut session.jitter,
+                    sink.underruns().saturating_sub(underrun_baseline),
+                );
                 if (effective - session.applied_target_ms).abs() >= 0.5
                     || (effective != session.applied_target_ms
                         && effective == session.adaptive.floor_ms())
@@ -1213,9 +1217,14 @@ fn process_audio(receiver: &Receiver, sink: &mut Sink, dsp: &mut Dsp, dt: f64) -
         else {
             return Ok(());
         };
-        let buffered =
-            session.jitter.buffered_ms() + frame_ms(sink.queued_frames(), sink.info.rate);
-        session.drift.update_buffer_level(buffered, dt)
+        let catch_up = session.adaptive.catch_up_enabled();
+        session.drift.update_playout(
+            &mut session.jitter,
+            frame_ms(sink.queued_frames(), sink.info.rate),
+            dsp.resampler.input_frames_next(),
+            dt,
+            catch_up,
+        )
     };
     dsp.resampler
         .set_resample_ratio_relative(ratio)
