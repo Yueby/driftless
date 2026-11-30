@@ -549,9 +549,10 @@ fn wifi_profiles_keep_latency_and_underruns_bounded() {
 fn wifi_queue_returns_to_target_after_burst_delivery() {
     const RELEASE_US: u64 = 3_000_000;
     for (held_us, recovery_us, expected_hard_drops) in
-        [(25_000, 4_000_000, 0), (40_000, 250_000, 1)]
+        [(25_000, 9_000_000, 0), (40_000, 250_000, 1)]
     {
-        let mut input = synthetic(Wifi::CleanLan, 9);
+        // Catch-up is limited to a few cents of pitch shift, so draining 25 ms takes seconds.
+        let mut input = synthetic(Wifi::CleanLan, 16);
         // Start with a fixed delay on the link, then release the waiting audio
         // in one batch. The playout queue gains depth with no clock-rate change.
         for arrival in &mut input.arrivals {
@@ -599,20 +600,21 @@ fn compare_traces() {
     let paths = std::env::var("DRIFTLESS_LATENCY_TRACES").expect("DRIFTLESS_LATENCY_TRACES");
     let (mut depth, mut underruns, mut dry, mut concealed, mut episodes, mut count) =
         (0.0, 0, 0.0, 0.0, 0, 0);
-    println!("| Trace               | Mean ms |  P99 ms | Target ms | Underruns | Dry ms | Concealed (n / ms) |");
+    println!("| Trace               | Mean ms |  P99 ms | Target ms | Underruns | Dry ms | Concealed (n / ms) | Catch-up s |");
     for path in paths.split(',') {
         let reader = io::BufReader::new(std::fs::File::open(path).expect("open latency trace"));
         let report = simulate(&load_trace(reader).expect("load latency trace"));
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
         println!(
-            "| {name:<19} | {:>7.2} | {:>7.2} | {:>9.2} | {:>9} | {:>6.0} | {:>6} / {:>8.0} |",
+            "| {name:<19} | {:>7.2} | {:>7.2} | {:>9.2} | {:>9} | {:>6.0} | {:>6} / {:>8.0} | {:>10.1} |",
             report.mean_ms,
             report.p99_ms,
             report.mean_target_ms,
             report.underruns,
             report.dry_ms,
             report.concealed_episodes,
-            report.concealed_ms
+            report.concealed_ms,
+            report.catch_up_secs
         );
         depth += report.mean_ms;
         underruns += report.underruns;

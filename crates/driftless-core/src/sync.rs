@@ -750,8 +750,12 @@ const ENVELOPE_WINDOW_US: f64 = 1_000_000.0;
 const CATCH_UP_START_MS: f64 = 6.0;
 const CATCH_UP_STOP_MS: f64 = 2.0;
 const CATCH_UP_CONFIRM_SECS: f64 = 1.0;
-const CATCH_UP_MAX_PPM: f64 = 15_000.0;
-const CATCH_UP_SLEW_PPM_PER_SEC: f64 = 15_000.0;
+// Catch-up plays slightly fast, which raises pitch. 3000 ppm is about 5 cents, around the
+// threshold of audibility on sustained notes; the previous 15000 ppm (26 cents) was audible.
+// On 11 recorded Wi-Fi traces the gentler limit costs ~1 ms of mean depth and 3x longer
+// catch-up time, with the same dropouts.
+const CATCH_UP_MAX_PPM: f64 = 3_000.0;
+const CATCH_UP_SLEW_PPM_PER_SEC: f64 = 3_000.0;
 const HARD_CAP_MARGIN_MS: f64 = 36.0;
 
 #[derive(Clone, Copy)]
