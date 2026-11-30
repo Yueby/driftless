@@ -225,6 +225,8 @@ void main() {
           onRedundancyModeChanged: (_) {},
           onOpenAppearance: () {},
           onOpenDiagnostics: () {},
+          aboutSummary: 'v0.0.0-dev',
+          onOpenAbout: () {},
         ),
       );
 
@@ -384,6 +386,8 @@ void main() {
             onRedundancyModeChanged: (_) {},
             onOpenAppearance: () {},
             onOpenDiagnostics: () {},
+          aboutSummary: 'v0.0.0-dev',
+          onOpenAbout: () {},
           ),
         ),
       );

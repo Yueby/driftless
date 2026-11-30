@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Reads rust-toolchain.toml (pinned version, components, targets).
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          cache: true
+
+      # fmt, clippy, workspace tests, flutter analyze and test. The Android clippy pass and the
+      # binding freshness check need extra tools and run locally and in the release build.
+      - name: Check
+        shell: pwsh
+        run: ./scripts/check.ps1 -SkipAndroid -SkipBindings

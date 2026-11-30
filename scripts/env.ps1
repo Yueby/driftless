@@ -1,6 +1,9 @@
 # Dot-source this script to load Driftless D:\Develop toolchains without polluting C:\
 # Usage: . .\scripts\env.ps1
 
+# GitHub Actions runners bring their own toolchains; the D:\Develop layout below is local only.
+if ($env:GITHUB_ACTIONS) { return }
+
 $env:CARGO_HOME = "D:\Develop\Rust\.cargo"
 $env:RUSTUP_HOME = "D:\Develop\Rust\.rustup"
 $env:ANDROID_HOME = "D:\Develop\Android\Sdk"

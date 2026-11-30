@@ -1,0 +1,174 @@
+name: Release
+
+# Push a tag such as v1.2.3 to build the Windows installer and the signed Android APK and publish
+# them as a GitHub release. The release notes come from the commits since the previous tag.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: 3.50.1
+  NDK_VERSION: 28.2.13676358
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+      build: ${{ steps.parse.outputs.build }}
+      prerelease: ${{ steps.parse.outputs.prerelease }}
+    steps:
+      - id: parse
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag '$tag' is not vMAJOR.MINOR.PATCH[-suffix]" >&2
+            exit 1
+          fi
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          # Android needs a rising integer: 1.2.3 -> 10203.
+          echo "build=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$([[ -n "${BASH_REMATCH[4]}" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD: ${{ needs.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Build native library
+        shell: pwsh
+        run: ./scripts/build-native.ps1 -Target windows -RustProfile release
+
+      - name: Build Windows app
+        shell: pwsh
+        working-directory: app
+        run: flutter build windows --release "--build-name=$env:VERSION" "--build-number=$env:BUILD" "--dart-define=APP_VERSION=$env:VERSION"
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          & $iscc installer\driftless.iss /DAppVersion=$env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Driftless-Setup-*.exe
+          if-no-files-found: error
+
+  android:
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD: ${{ needs.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Install the pinned NDK
+        shell: pwsh
+        run: |
+          $sdkmanager = "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat"
+          1..30 | ForEach-Object { 'y' } | & $sdkmanager --licenses | Out-Null
+          & $sdkmanager "ndk;$env:NDK_VERSION" "platforms;android-36"
+          if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed ($LASTEXITCODE)" }
+          "ANDROID_NDK_HOME=$env:ANDROID_HOME\ndk\$env:NDK_VERSION" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Restore the signing key
+        shell: pwsh
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if (-not $env:KEYSTORE_BASE64) { throw 'ANDROID_KEYSTORE_BASE64 secret is not set' }
+          $store = Join-Path $env:RUNNER_TEMP 'driftless-release.jks'
+          [IO.File]::WriteAllBytes($store, [Convert]::FromBase64String($env:KEYSTORE_BASE64))
+          @(
+            "storeFile=$($store -replace '\\', '/')"
+            "storePassword=$env:KEYSTORE_PASSWORD"
+            "keyAlias=$env:KEY_ALIAS"
+            "keyPassword=$env:KEY_PASSWORD"
+          ) | Set-Content -Encoding ascii app/android/key.properties
+
+      - name: Build native library
+        shell: pwsh
+        run: ./scripts/build-native.ps1 -Target android -RustProfile release
+
+      - name: Build APK
+        shell: pwsh
+        working-directory: app
+        run: |
+          flutter build apk --release "--build-name=$env:VERSION" "--build-number=$env:BUILD" "--dart-define=APP_VERSION=$env:VERSION"
+          Copy-Item build/app/outputs/flutter-apk/app-release.apk "../Driftless-$env:VERSION.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: Driftless-*.apk
+          if-no-files-found: error
+
+  publish:
+    needs: [version, windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the notes need the previous tag
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Release notes
+        shell: pwsh
+        run: ./scripts/release-notes.ps1 -To $env:GITHUB_REF_NAME -OutFile notes.md -Repository $env:GITHUB_REPOSITORY
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        shell: bash
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cd ..
+          flags=()
+          [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --title "Driftless ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md \
+            "${flags[@]}"

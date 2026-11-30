@@ -5,13 +5,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -85,6 +89,23 @@ class MainActivity : FlutterActivity() {
                         startService(serviceIntent(DriftlessAudioService.ACTION_STOP))
                         result.success(null)
                     }
+                    "openUrl" -> {
+                        val url = call.argument<String>("url")
+                        if (url == null || !url.startsWith("https://")) {
+                            result.error("INVALID_URL", "只能打开 https 链接。", null)
+                        } else {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            result.success(null)
+                        }
+                    }
+                    "installApk" -> {
+                        val path = call.argument<String>("path")
+                        if (path == null) {
+                            result.error("INVALID_PATH", "缺少安装包路径。", null)
+                        } else {
+                            result.success(installApk(File(path)))
+                        }
+                    }
                     "getLocalIps" -> result.success(localIps())
                     "getSystemAccentColor" -> result.success(systemAccentColor())
                     else -> result.notImplemented()
@@ -110,6 +131,26 @@ class MainActivity : FlutterActivity() {
         serviceChannel?.setMethodCallHandler(null)
         serviceChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    /**
+     * Opens the system installer for a downloaded APK. Returns false after sending the user to
+     * the "install unknown apps" screen when that permission is still missing.
+     */
+    private fun installApk(file: File): Boolean {
+        if (!packageManager.canRequestPackageInstalls()) {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+            )
+            return false
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+        startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        )
+        return true
     }
 
     private fun serviceIntent(action: String) = Intent(this, DriftlessAudioService::class.java).setAction(action)

@@ -9,6 +9,8 @@ import 'package:prism_ui/prism_ui.dart';
 import 'src/bridge.dart';
 import 'src/rust/api.dart';
 import 'src/settings_store.dart';
+import 'src/update/update_controller.dart';
+import 'src/ui/about_view.dart';
 import 'src/ui/appearance_state.dart';
 import 'src/ui/appearance_view.dart';
 import 'src/ui/dashboard_view.dart';
@@ -25,7 +27,7 @@ void main() {
   runApp(const DriftlessApp());
 }
 
-enum SettingsSubPage { appearance, diagnostics }
+enum SettingsSubPage { appearance, diagnostics, about }
 
 class DriftlessApp extends StatefulWidget {
   const DriftlessApp({super.key});
@@ -236,6 +238,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   int _tabIndex = 0;
   SettingsSubPage? _settingsSubPage;
   bool _sidebarExpanded = true;
+  final _updates = UpdateController();
 
   // ScaffoldBar notifiers
   final _barNotifier = ValueNotifier<int>(0);
@@ -378,6 +381,33 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         }
       });
     }
+
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(_checkForUpdateOnLaunch());
+    }
+  }
+
+  /// One quiet check per launch. Failures stay silent (the About page shows them on demand), and
+  /// local development builds never nag.
+  Future<void> _checkForUpdateOnLaunch() async {
+    await _updates.check();
+    if (mounted) setState(() {});
+    if (!mounted ||
+        _updates.stage != UpdateStage.available ||
+        _updates.current.preRelease == 'dev') {
+      return;
+    }
+    _showBanner(
+      '发现新版本 ${_updates.release?.version}，可在 设置 → 关于 中更新',
+      level: BannerLevel.info,
+    );
+  }
+
+  Future<void> _quitForInstall() async {
+    try {
+      await stopEngine();
+    } catch (_) {}
+    exit(0);
   }
 
   void _persistSettings({AppearanceSettings? appearanceOverride}) {
@@ -387,6 +417,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   @override
   void dispose() {
     _poller.cancel();
+    _updates.dispose();
     _barNotifier.dispose();
     _loadingNotifier.dispose();
     _snapshotNotifier.dispose();
@@ -1396,6 +1427,13 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           _persistSettings(appearanceOverride: appearance);
         },
       );
+    } else if (_settingsSubPage == SettingsSubPage.about) {
+      scrollKey = 'scroll_settings_about';
+      pageChild = AboutView(
+        key: const ValueKey('sub_about'),
+        updates: _updates,
+        onInstallStarted: _isAndroid ? () {} : _quitForInstall,
+      );
     } else if (_settingsSubPage == SettingsSubPage.diagnostics) {
       scrollKey = 'scroll_settings_diagnostics';
       pageChild = ListenableBuilder(
@@ -1499,6 +1537,10 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
               _openSettings(subPage: SettingsSubPage.appearance),
           onOpenDiagnostics: () =>
               _openSettings(subPage: SettingsSubPage.diagnostics),
+          aboutSummary: _updates.hasUpdate
+              ? 'v${_updates.current} · 有新版本 ${_updates.release?.version}'
+              : 'v${_updates.current}',
+          onOpenAbout: () => _openSettings(subPage: SettingsSubPage.about),
         ),
       );
     }
@@ -1584,6 +1626,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       (0, _) => '仪表盘',
       (1, SettingsSubPage.appearance) => '外观与主题',
       (1, SettingsSubPage.diagnostics) => '网络与硬件诊断',
+      (1, SettingsSubPage.about) => '关于',
       _ => '设置',
     };
 

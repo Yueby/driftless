@@ -14,6 +14,9 @@ abstract final class DriftlessFormat {
     (40.0, '40 ms'),
   ];
 
+  static String megabytes(int bytes) =>
+      '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+
   static String receiverDisplayPort(String text) {
     final trimmed = text.trim();
     return trimmed.isEmpty ? '19480' : trimmed;

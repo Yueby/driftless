@@ -92,6 +92,8 @@ class SettingsView extends StatelessWidget {
     required this.onRedundancyModeChanged,
     required this.onOpenAppearance,
     required this.onOpenDiagnostics,
+    required this.aboutSummary,
+    required this.onOpenAbout,
   });
 
   final bool isAndroid;
@@ -154,6 +156,8 @@ class SettingsView extends StatelessWidget {
   final ValueChanged<String> onRedundancyModeChanged;
   final VoidCallback onOpenAppearance;
   final VoidCallback onOpenDiagnostics;
+  final String aboutSummary;
+  final VoidCallback onOpenAbout;
 
   bool get _isRunning => isAndroid ? isReceiverRunning : isSenderRunning;
 
@@ -784,6 +788,14 @@ class SettingsView extends StatelessWidget {
             title: '网络与硬件诊断',
             minHeight: isAndroid ? 48 : 44,
             onPressed: onOpenDiagnostics,
+          ),
+          const CardRowDivider(),
+          _SettingsNavRow(
+            glyph: DriftlessGlyphs.waveform,
+            title: '关于',
+            subtitle: aboutSummary,
+            minHeight: isAndroid ? 48 : 44,
+            onPressed: onOpenAbout,
           ),
           const SizedBox(height: AppSpacing.sm),
         ],
