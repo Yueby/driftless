@@ -187,7 +187,15 @@ class DiagnosticsView extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final metricColumns = constraints.maxWidth >= 600 ? 4 : 2;
+        final contentWidth = constraints.maxWidth;
+        final twoColumns = contentWidth >= 960;
+        final gap = contentWidth >= 1560
+            ? AppSpacing.xl
+            : sectionGap;
+        final udpCardWidth = twoColumns
+            ? (contentWidth - gap) / 2
+            : contentWidth;
+        final metricColumns = udpCardWidth >= 600 ? 4 : 2;
         final metricRows = <Widget>[];
         for (var i = 0; i < udpMetrics.length; i += metricColumns) {
           final slice = udpMetrics.sublist(
@@ -202,278 +210,311 @@ class DiagnosticsView extends StatelessWidget {
           );
         }
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: sectionGap,
-          children: [
-            // 1. Per-stage Latency Breakdown & Trace Export
-            LatencyBreakdownCard(
-              snapshot: snapshot,
-              onExportLatencyTrace: onExportLatencyTrace,
-            ),
+        // 1. Per-stage Latency Breakdown & Trace Export
+        final latencyCard = LatencyBreakdownCard(
+          snapshot: snapshot,
+          onExportLatencyTrace: onExportLatencyTrace,
+        );
 
-            // 2. Engine Singleton & Local Network
-            SectionCard(
-              info: const Info(label: '引擎与网络', glyph: DriftlessGlyphs.network),
-              actions: [
-                IconButton(
-                  tooltip: '刷新网络与单例状态',
-                  onPressed: onRefreshNetwork,
-                  iconSize: 18,
-                  style: ButtonStyle.from(
-                    foregroundColor: cs.onSurfaceVariant,
-                    minimumSize: Size.square(minTarget),
-                  ),
-                  icon: const GlyphIcon(DriftlessGlyphs.refresh, size: 18),
+        // 2. Engine Singleton & Local Network
+        final engineCard = SectionCard(
+          info: const Info(label: '引擎与网络', glyph: DriftlessGlyphs.network),
+          actions: [
+            IconButton(
+              tooltip: '刷新网络与单例状态',
+              onPressed: onRefreshNetwork,
+              iconSize: 18,
+              style: ButtonStyle.from(
+                foregroundColor: cs.onSurfaceVariant,
+                minimumSize: Size.square(minTarget),
+              ),
+              icon: const GlyphIcon(DriftlessGlyphs.refresh, size: 18),
+            ),
+          ],
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            0,
+            AppSpacing.lg,
+            AppSpacing.md,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < engineRows.length; i++) ...[
+                if (i > 0) const Divider(height: 1, thickness: 0.6),
+                engineRows[i],
+              ],
+            ],
+          ),
+        );
+
+        // 3. Audio Hardware Probe
+        final hardwareProbeCard = SectionCard(
+          info: const Info(
+            label: '音频硬件探测',
+            glyph: DriftlessGlyphs.hardware,
+          ),
+          actions: [
+            if (probeOutput != null)
+              IconButton(
+                tooltip: '复制探测结果',
+                onPressed: () =>
+                    _copyText(context, probeOutput, '已复制硬件探测结果'),
+                iconSize: 18,
+                style: ButtonStyle.from(
+                  foregroundColor: cs.onSurfaceVariant,
+                  minimumSize: Size.square(minTarget),
                 ),
-              ],
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                0,
-                AppSpacing.lg,
-                AppSpacing.md,
+                icon: const GlyphIcon(Glyphs.copy, size: 18),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (var i = 0; i < engineRows.length; i++) ...[
-                    if (i > 0) const Divider(height: 1, thickness: 0.6),
-                    engineRows[i],
-                  ],
-                ],
+          ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListRow(
+                title: const Text('尝试独占'),
+                trailing: Switch(
+                  semanticLabel: '尝试独占',
+                  value: probeTryExclusive,
+                  onChanged: audioProbeBusy
+                      ? null
+                      : onProbeTryExclusiveChanged,
+                ),
               ),
-            ),
-            if (networkError case final err?) InlineErrorCard(message: err),
-
-            // 2. Audio Hardware Probe
-            SectionCard(
-              info: const Info(
-                label: '音频硬件探测',
-                glyph: DriftlessGlyphs.hardware,
-              ),
-              actions: [
-                if (probeOutput != null)
-                  IconButton(
-                    tooltip: '复制探测结果',
-                    onPressed: () =>
-                        _copyText(context, probeOutput, '已复制硬件探测结果'),
-                    iconSize: 18,
-                    style: ButtonStyle.from(
-                      foregroundColor: cs.onSurfaceVariant,
-                      minimumSize: Size.square(minTarget),
-                    ),
-                    icon: const GlyphIcon(Glyphs.copy, size: 18),
-                  ),
-              ],
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListRow(
-                    title: const Text('尝试独占'),
-                    trailing: Switch(
-                      semanticLabel: '尝试独占',
-                      value: probeTryExclusive,
-                      onChanged: audioProbeBusy
-                          ? null
-                          : onProbeTryExclusiveChanged,
-                    ),
-                  ),
-                  const CardRowDivider(),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.lg,
-                      AppSpacing.md,
-                      AppSpacing.lg,
-                      AppSpacing.lg,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: AppSpacing.md,
-                      children: [
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: ElasticButton(
-                            enabled: !audioProbeBusy,
-                            child: FilledButton.icon(
-                              onPressed: audioProbeBusy
-                                  ? null
-                                  : onRunAudioProbe,
-                              style: ButtonStyle.from(
-                                minimumSize: Size(0, isMobile ? 44 : 40),
-                              ),
-                              icon: audioProbeBusy
-                                  ? ActivityIndicator(
-                                      size: 16,
-                                      color: cs.onPrimary,
-                                    )
-                                  : const GlyphIcon(
-                                      DriftlessGlyphs.hardware,
-                                      size: 18,
-                                    ),
-                              label: Text(audioProbeBusy ? '探测中…' : '运行硬件探测'),
-                            ),
+              const CardRowDivider(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                  AppSpacing.lg,
+                  AppSpacing.lg,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppSpacing.md,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: ElasticButton(
+                        enabled: !audioProbeBusy,
+                        child: FilledButton.icon(
+                          onPressed: audioProbeBusy
+                              ? null
+                              : onRunAudioProbe,
+                          style: ButtonStyle.from(
+                            minimumSize: Size(0, isMobile ? 44 : 40),
                           ),
+                          icon: audioProbeBusy
+                              ? ActivityIndicator(
+                                  size: 16,
+                                  color: cs.onPrimary,
+                                )
+                              : const GlyphIcon(
+                                  DriftlessGlyphs.hardware,
+                                  size: 18,
+                                ),
+                          label: Text(audioProbeBusy ? '探测中…' : '运行硬件探测'),
                         ),
-                        if (probeOutput != null)
-                          DecoratedBox(
-                            decoration: ShapeDecoration(
-                              color: SurfaceLevel.inset.colorOf(cs),
-                              shape: AppShape.md,
-                            ),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                minHeight: 64,
-                                maxHeight: 240,
-                              ),
-                              child: SingleChildScrollView(
-                                padding: const EdgeInsets.all(AppSpacing.md),
-                                child: SelectableText(
-                                  probeOutput,
-                                  style: DriftlessFormat.mono(
-                                    AppTextStyle.caption1.of(context).copyWith(
-                                      color: audioProbeError != null
-                                          ? cs.error
-                                          : cs.onSurface,
-                                      height: 1.45,
-                                    ),
-                                  ),
+                      ),
+                    ),
+                    if (probeOutput != null)
+                      DecoratedBox(
+                        decoration: ShapeDecoration(
+                          color: SurfaceLevel.inset.colorOf(cs),
+                          shape: AppShape.md,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: 64,
+                            maxHeight: 240,
+                          ),
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(AppSpacing.md),
+                            child: SelectableText(
+                              probeOutput,
+                              style: DriftlessFormat.mono(
+                                AppTextStyle.caption1.of(context).copyWith(
+                                  color: audioProbeError != null
+                                      ? cs.error
+                                      : cs.onSurface,
+                                  height: 1.45,
                                 ),
                               ),
                             ),
                           ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // 3. UDP Jitter & Clock Skew Probe
-            SectionCard(
-              info: const Info(
-                label: 'UDP 抖动探针',
-                glyph: DriftlessGlyphs.diagnostics,
-              ),
-              actions: [
-                StatusPill(
-                  label: probeActive ? '监听中' : '待机',
-                  tone: probeActive ? StatusTone.active : StatusTone.idle,
+                        ),
+                      ),
+                  ],
                 ),
-              ],
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListRow(
-                    title: const Text('监听端口'),
-                    subtitle: probeActive ? const Text('监听中不可修改') : null,
-                    trailing: SizedBox(
-                      width: 96,
-                      child: TextField(
-                        controller: udpPortController,
-                        enabled: !probeActive,
-                        textAlign: TextAlign.right,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                          LengthLimitingTextInputFormatter(5),
-                        ],
-                        style: DriftlessFormat.tabular(
-                          AppTextStyle.body
-                              .of(context, emphasized: true)
-                              .copyWith(
-                                color: probeActive
-                                    ? cs.onSurfaceVariant.opacity60
-                                    : cs.onSurface,
-                              ),
-                        ),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          filled: true,
-                          fillColor: SurfaceLevel.inset.colorOf(cs),
-                          border: const AppInputBorder(
-                            borderSide: BorderSide.none,
-                            borderRadius: AppRadius.sm,
+              ),
+            ],
+          ),
+        );
+
+        // 4. UDP Jitter & Clock Skew Probe
+        final udpProbeCard = SectionCard(
+          info: const Info(
+            label: 'UDP 抖动探针',
+            glyph: DriftlessGlyphs.diagnostics,
+          ),
+          actions: [
+            StatusPill(
+              label: probeActive ? '监听中' : '待机',
+              tone: probeActive ? StatusTone.active : StatusTone.idle,
+            ),
+          ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListRow(
+                title: const Text('监听端口'),
+                subtitle: probeActive ? const Text('监听中不可修改') : null,
+                trailing: SizedBox(
+                  width: 96,
+                  child: TextField(
+                    controller: udpPortController,
+                    enabled: !probeActive,
+                    textAlign: TextAlign.right,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(5),
+                    ],
+                    style: DriftlessFormat.tabular(
+                      AppTextStyle.body
+                          .of(context, emphasized: true)
+                          .copyWith(
+                            color: probeActive
+                                ? cs.onSurfaceVariant.opacity60
+                                : cs.onSurface,
                           ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.md,
-                            vertical: AppSpacing.sm + 2,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: true,
+                      fillColor: SurfaceLevel.inset.colorOf(cs),
+                      border: const AppInputBorder(
+                        borderSide: BorderSide.none,
+                        borderRadius: AppRadius.sm,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm + 2,
+                      ),
+                      hintText: '19480',
+                      hintStyle: AppTextStyle.subheadline
+                          .of(context)
+                          .copyWith(
+                            fontWeight: FontWeight.w400,
+                            color: cs.onSurfaceVariant.opacity60,
                           ),
-                          hintText: '19480',
-                          hintStyle: AppTextStyle.subheadline
-                              .of(context)
-                              .copyWith(
-                                fontWeight: FontWeight.w400,
-                                color: cs.onSurfaceVariant.opacity60,
-                              ),
-                        ),
-                      ),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.lg,
-                      AppSpacing.xs,
-                      AppSpacing.lg,
-                      AppSpacing.md,
-                    ),
-                    child: ElasticButton(
-                      child: FilledButton(
-                        onPressed: probeActive
-                            ? onStopUdpProbe
-                            : onStartUdpProbe,
-                        style: probeActive
-                            ? ButtonStyle.from(
-                                backgroundColor: cs.errorContainer,
-                                foregroundColor: cs.onErrorContainer,
-                                minimumSize: const Size(double.infinity, 44),
-                              )
-                            : ButtonStyle.from(
-                                minimumSize: const Size(double.infinity, 44),
-                              ),
-                        child: Text(probeActive ? '停止探针' : '开启探针'),
-                      ),
-                    ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.xs,
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                ),
+                child: ElasticButton(
+                  child: FilledButton(
+                    onPressed: probeActive
+                        ? onStopUdpProbe
+                        : onStartUdpProbe,
+                    style: probeActive
+                        ? ButtonStyle.from(
+                            backgroundColor: cs.errorContainer,
+                            foregroundColor: cs.onErrorContainer,
+                            minimumSize: const Size(double.infinity, 44),
+                          )
+                        : ButtonStyle.from(
+                            minimumSize: const Size(double.infinity, 44),
+                          ),
+                    child: Text(probeActive ? '停止探针' : '开启探针'),
                   ),
-                  const CardRowDivider(),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.lg,
-                      AppSpacing.md,
-                      AppSpacing.lg,
-                      AppSpacing.sm,
-                    ),
-                    child: Column(
-                      spacing: AppSpacing.sm,
-                      children: metricRows,
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.lg,
-                      AppSpacing.xs,
-                      AppSpacing.lg,
-                      AppSpacing.md,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var i = 0; i < udpDetailRows.length; i++) ...[
-                          if (i > 0) const Divider(height: 1, thickness: 0.6),
-                          udpDetailRows[i],
-                        ],
-                      ],
-                    ),
-                  ),
+                ),
+              ),
+              const CardRowDivider(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                  AppSpacing.lg,
+                  AppSpacing.sm,
+                ),
+                child: Column(
+                  spacing: AppSpacing.sm,
+                  children: metricRows,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.xs,
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < udpDetailRows.length; i++) ...[
+                      if (i > 0) const Divider(height: 1, thickness: 0.6),
+                      udpDetailRows[i],
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+
+        final trailingErrors = <Widget>[
+          if (snapshot.lastError case final err? when err.isNotEmpty)
+            InlineErrorCard(message: err),
+        ];
+
+        if (twoColumns) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: gap,
+            children: [
+              AdaptiveCardColumns(
+                gap: gap,
+                columns: [
+                  [latencyCard, hardwareProbeCard],
+                  [
+                    engineCard,
+                    if (networkError case final err?)
+                      InlineErrorCard(message: err),
+                    udpProbeCard,
+                    if (udpMessage case final msg?)
+                      InlineErrorCard(message: msg),
+                  ],
                 ],
               ),
-            ),
+              ...trailingErrors,
+            ],
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: gap,
+          children: [
+            latencyCard,
+            engineCard,
+            if (networkError case final err?) InlineErrorCard(message: err),
+            hardwareProbeCard,
+            udpProbeCard,
             if (udpMessage case final msg?) InlineErrorCard(message: msg),
-            if (snapshot.lastError case final err? when err.isNotEmpty)
-              InlineErrorCard(message: err),
+            ...trailingErrors,
           ],
         );
       },

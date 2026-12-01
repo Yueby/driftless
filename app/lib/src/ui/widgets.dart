@@ -17,6 +17,92 @@ abstract final class AppSpacing {
   static const double xl = 24;
 }
 
+/// Responsive scrollable page host shared across top-level tabs and settings
+/// sub-pages.
+///
+/// Preserves [PrismScaffold]'s floating [AppBar] clearance (`contentTopPadding`)
+/// and mobile [NavigationDock] inset. Pages with `maxWidth == null` span the
+/// full available width (minus horizontal page padding); pages with a bounded
+/// [maxWidth] stay horizontally centered rather than hugging the left edge.
+class AdaptivePageScrollView extends StatelessWidget {
+  const AdaptivePageScrollView({
+    super.key,
+    required this.isMobile,
+    this.maxWidth,
+    required this.child,
+  });
+
+  final bool isMobile;
+  final double? maxWidth;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomPad = isMobile
+        ? NavigationDock.insetOf(context) + AppSpacing.xl
+        : 32.0;
+    final horizontalPad = isMobile ? AppSpacing.lg : AppSpacing.xl;
+
+    final Widget body = maxWidth == null
+        ? child
+        : Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth!),
+              child: SizedBox(width: double.infinity, child: child),
+            ),
+          );
+
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        horizontalPad,
+        context.contentTopPadding,
+        horizontalPad,
+        bottomPad,
+      ),
+      child: body,
+    );
+  }
+}
+
+/// Balanced multi-column card stack for desktop/wide layouts.
+///
+/// Renders each list in [columns] as a top-aligned vertical stack of stretched
+/// cards with a uniform [gap] both between columns and between stacked cards.
+class AdaptiveCardColumns extends StatelessWidget {
+  const AdaptiveCardColumns({
+    super.key,
+    required this.columns,
+    required this.gap,
+    this.flexes,
+  });
+
+  final List<List<Widget>> columns;
+  final double gap;
+  final List<int>? flexes;
+
+  @override
+  Widget build(BuildContext context) {
+    assert(flexes == null || flexes!.length == columns.length);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: gap,
+      children: [
+        for (var i = 0; i < columns.length; i++)
+          Expanded(
+            flex: flexes != null ? flexes![i] : 1,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              spacing: gap,
+              children: columns[i],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 enum StatusTone { idle, waiting, active, error }
 
 enum ChipTone { neutral, accent, success, warning, error }
@@ -768,7 +854,7 @@ class SparklineCard extends StatelessWidget {
                   Row(
                     spacing: AppSpacing.sm,
                     children: [
-                      GlyphIcon(glyph, size: 16, color: chartColor),
+                      GlyphIcon(glyph, size: 16, color: cs.onSurfaceVariant),
                       Expanded(
                         child: Text(
                           title,
@@ -892,26 +978,30 @@ class SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = context.colorScheme;
     return Card(
       inert: true,
       radius: AppCorner.xl,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (info case final headerInfo?)
-            InfoHeader(
-              info: headerInfo,
-              actions: actions,
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.lg,
-                AppSpacing.lg,
-                AppSpacing.md,
+      child: IconTheme.merge(
+        data: IconThemeData(color: cs.onSurfaceVariant),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (info case final headerInfo?)
+              InfoHeader(
+                info: headerInfo,
+                actions: actions,
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.lg,
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                ),
               ),
-            ),
-          Padding(padding: padding, child: child),
-        ],
+            Padding(padding: padding, child: child),
+          ],
+        ),
       ),
     );
   }
@@ -1083,18 +1173,26 @@ class KeyValueRow extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-      child: Row(
-        spacing: AppSpacing.md,
-        children: [
-          Text(
-            label,
-            maxLines: 1,
-            style: AppTextStyle.footnote
-                .of(context)
-                .copyWith(color: cs.onSurfaceVariant),
-          ),
-          Expanded(child: rightContent),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          spacing: AppSpacing.md,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: math.max(0.0, constraints.maxWidth * 0.55),
+              ),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.footnote
+                    .of(context)
+                    .copyWith(color: cs.onSurfaceVariant),
+              ),
+            ),
+            Expanded(child: rightContent),
+          ],
+        ),
       ),
     );
   }
@@ -1435,6 +1533,90 @@ class CardRowDivider extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: indent),
       child: const Divider(height: 1, thickness: 0.6),
+    );
+  }
+}
+
+/// Shared grouped navigation/action row inside a [SectionCard] with an optional
+/// neutral leading glyph badge, title, optional subtitle/trailing widget, and
+/// optional disclosure chevron.
+class DriftlessNavRow extends StatelessWidget {
+  const DriftlessNavRow({
+    super.key,
+    this.glyph,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.showChevron = true,
+    required this.minHeight,
+    required this.onPressed,
+  });
+
+  final Glyph? glyph;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final bool showChevron;
+  final double minHeight;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final chevron = showChevron
+        ? GlyphIcon(
+            Glyphs.chevronForward,
+            size: 18,
+            color: cs.onSurfaceVariant,
+          )
+        : null;
+    final Widget? rowTrailing = switch ((trailing, chevron)) {
+      (null, null) => null,
+      (final t?, null) => t,
+      (null, final c?) => c,
+      (final t?, final c?) => Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: AppSpacing.sm,
+        children: [Flexible(child: t), c],
+      ),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
+      child: PressSurface(
+        fill: Colors.transparent,
+        shape: AppShape.md,
+        minimum: BoxConstraints(minHeight: minHeight),
+        onPressed: onPressed,
+        child: ListRow(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+          minVerticalPadding: AppSpacing.sm,
+          minHeight: minHeight,
+          leading: glyph == null
+              ? null
+              : DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: SurfaceLevel.block.colorOf(cs),
+                    shape: AppShape.md,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    child: GlyphIcon(
+                      glyph!,
+                      size: 18,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: subtitle == null
+              ? null
+              : Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: rowTrailing,
+        ),
+      ),
     );
   }
 }

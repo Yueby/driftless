@@ -37,6 +37,7 @@ const _settingsRedundancySegments = <(String, String)>[
 /// 3) 音频与传输
 /// 4) 桌面与托盘 (Windows)
 /// 5) 外观与工具
+/// 6) 关于
 class SettingsView extends StatelessWidget {
   const SettingsView({
     super.key,
@@ -171,19 +172,58 @@ class SettingsView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sectionGap = ViewScope.isMobileOf(context)
-        ? AppSpacing.md
-        : AppSpacing.lg;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: sectionGap,
-      children: [
-        _buildAutomationCard(context),
-        _buildDeviceAndTrustCard(context),
-        _buildAudioTransportCard(context),
-        if (!isAndroid) _buildDesktopTrayCard(context),
-        _buildAppearanceAndToolsCard(context),
-      ],
+    final isMobile = ViewScope.isMobileOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final contentWidth = constraints.maxWidth;
+        final automationCard = _buildAutomationCard(context);
+        final deviceAndTrustCard = _buildDeviceAndTrustCard(context);
+        final audioTransportCard = _buildAudioTransportCard(context);
+        final desktopTrayCard = !isAndroid
+            ? _buildDesktopTrayCard(context)
+            : null;
+        final appearanceAndToolsCard = _buildAppearanceAndToolsCard(context);
+        final aboutCard = _buildAboutCard(context);
+
+        if (contentWidth >= 1560) {
+          return AdaptiveCardColumns(
+            gap: AppSpacing.xl,
+            columns: [
+              [automationCard, deviceAndTrustCard],
+              [audioTransportCard],
+              [?desktopTrayCard, appearanceAndToolsCard, aboutCard],
+            ],
+          );
+        }
+
+        if (contentWidth >= 920) {
+          return AdaptiveCardColumns(
+            gap: AppSpacing.lg,
+            columns: isAndroid
+                ? [
+                    [automationCard, audioTransportCard],
+                    [deviceAndTrustCard, appearanceAndToolsCard, aboutCard],
+                  ]
+                : [
+                    [automationCard, deviceAndTrustCard, ?desktopTrayCard],
+                    [audioTransportCard, appearanceAndToolsCard, aboutCard],
+                  ],
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: isMobile ? AppSpacing.md : AppSpacing.lg,
+          children: [
+            automationCard,
+            deviceAndTrustCard,
+            audioTransportCard,
+            ?desktopTrayCard,
+            appearanceAndToolsCard,
+            aboutCard,
+          ],
+        );
+      },
     );
   }
 
@@ -233,7 +273,6 @@ class SettingsView extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: AppSpacing.sm),
         ],
       ),
     );
@@ -411,7 +450,6 @@ class SettingsView extends StatelessWidget {
                 onRevoke: () => onRevokeTrustedPeer(trustedPeers[i]),
               ),
             ],
-            const SizedBox(height: AppSpacing.sm),
           ],
         ],
       ),
@@ -571,7 +609,6 @@ class SettingsView extends StatelessWidget {
                 icon: const GlyphIcon(DriftlessGlyphs.refresh, size: 18),
               ),
             ),
-            const SizedBox(height: AppSpacing.sm),
           ],
         ),
       );
@@ -741,7 +778,6 @@ class SettingsView extends StatelessWidget {
               onChanged: onMuteLocalOnStreamChanged,
             ),
           ),
-          const SizedBox(height: AppSpacing.sm),
         ],
       ),
     );
@@ -762,98 +798,52 @@ class SettingsView extends StatelessWidget {
               onChanged: onCloseToTrayChanged,
             ),
           ),
-          const SizedBox(height: AppSpacing.sm),
         ],
       ),
     );
   }
 
   Widget _buildAppearanceAndToolsCard(BuildContext context) {
+    final rowMinHeight = isAndroid ? 48.0 : 44.0;
     return SectionCard(
       info: const Info(label: '外观与工具', glyph: DriftlessGlyphs.appearance),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          _SettingsNavRow(
-            glyph: DriftlessGlyphs.appearance,
+          DriftlessNavRow(
             title: '外观与主题',
             subtitle: appearanceSummary,
-            minHeight: isAndroid ? 48 : 44,
+            minHeight: rowMinHeight,
             onPressed: onOpenAppearance,
           ),
           const CardRowDivider(),
-          _SettingsNavRow(
-            glyph: DriftlessGlyphs.diagnostics,
+          DriftlessNavRow(
             title: '网络与硬件诊断',
-            minHeight: isAndroid ? 48 : 44,
+            minHeight: rowMinHeight,
             onPressed: onOpenDiagnostics,
           ),
-          const CardRowDivider(),
-          _SettingsNavRow(
-            glyph: DriftlessGlyphs.waveform,
-            title: '关于',
-            subtitle: aboutSummary,
-            minHeight: isAndroid ? 48 : 44,
-            onPressed: onOpenAbout,
-          ),
-          const SizedBox(height: AppSpacing.sm),
         ],
       ),
     );
   }
-}
 
-class _SettingsNavRow extends StatelessWidget {
-  const _SettingsNavRow({
-    required this.glyph,
-    required this.title,
-    this.subtitle,
-    required this.minHeight,
-    required this.onPressed,
-  });
-
-  final Glyph glyph;
-  final String title;
-  final String? subtitle;
-  final double minHeight;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = context.colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm,
-        vertical: AppSpacing.xs / 2,
-      ),
-      child: PressSurface(
-        fill: Colors.transparent,
-        shape: AppShape.md,
-        minimum: BoxConstraints(minHeight: minHeight),
-        onPressed: onPressed,
-        child: ListRow(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-          leading: DecoratedBox(
-            decoration: ShapeDecoration(
-              color: SurfaceLevel.block.colorOf(cs),
-              shape: AppShape.md,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              child: GlyphIcon(glyph, size: 18, color: cs.primary),
-            ),
-          ),
-          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: subtitle == null
-              ? null
-              : Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: GlyphIcon(
-            Glyphs.chevronForward,
-            size: 18,
-            color: cs.onSurfaceVariant,
-          ),
-        ),
+  Widget _buildAboutCard(BuildContext context) {
+    final rowMinHeight = isAndroid ? 48.0 : 44.0;
+    final hasUpdate = aboutSummary.contains('新版本');
+    return SectionCard(
+      child: DriftlessNavRow(
+        glyph: DriftlessGlyphs.info,
+        title: '关于',
+        trailing: aboutSummary.isEmpty
+            ? null
+            : DriftlessChip(
+                label: aboutSummary,
+                tone: hasUpdate ? ChipTone.accent : ChipTone.neutral,
+                showDot: hasUpdate,
+              ),
+        minHeight: rowMinHeight,
+        onPressed: onOpenAbout,
       ),
     );
   }

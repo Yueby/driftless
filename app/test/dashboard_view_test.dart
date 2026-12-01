@@ -6,6 +6,7 @@ import 'package:driftless/src/ui/l10n.dart';
 import 'package:driftless/src/ui/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 FfiEngineSnapshot _snapshot({
@@ -211,6 +212,17 @@ void main() {
       expect(find.text('待机'), findsOneWidget);
       // Secondary details are collapsed by default.
       expect(find.text('采样率'), findsNothing);
+
+      // Sparkline card header icons stay neutral rather than following theme accent.
+      final cs = tester.element(find.byType(DashboardView)).colorScheme;
+      for (final icon in tester.widgetList<GlyphIcon>(
+        find.descendant(
+          of: find.byType(SparklineCard),
+          matching: find.byType(GlyphIcon),
+        ),
+      )) {
+        expect(icon.color, cs.onSurfaceVariant);
+      }
 
       // Switching (skeletons)
       await tester.pumpWidget(

@@ -165,11 +165,23 @@ class DashboardView extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 900;
-        final sectionGap = wide ? AppSpacing.lg : AppSpacing.md;
-        final heroCard = _buildHeroCard(context, wide: wide);
+        final contentWidth = constraints.maxWidth;
+        final wide = contentWidth >= 900;
+        final splitLower = !isAndroid && contentWidth >= 1120;
+        final ultraWide = contentWidth >= 1560;
+        final sectionGap = ultraWide
+            ? AppSpacing.xl
+            : (wide ? AppSpacing.lg : AppSpacing.md);
+        final heroCard = _buildHeroCard(
+          context,
+          wide: wide,
+          ultraWide: ultraWide,
+        );
         final latencyCard = _buildLatencySparkline(context);
         final levelCard = _buildLevelSparkline(context);
+        final telemetryColumns = isAndroid
+            ? (ultraWide ? 4 : 2)
+            : (ultraWide || (wide && !splitLower) ? 4 : 2);
         final telemetryCard = _TelemetryCard(
           isAndroid: isAndroid,
           snapshot: snapshot,
@@ -179,7 +191,7 @@ class DashboardView extends StatelessWidget {
           captureMode: captureMode,
           redundancyMode: redundancyMode,
           aaudioText: _aaudioText,
-          columns: (wide && !isAndroid) ? 4 : 2,
+          columns: telemetryColumns,
         );
 
         return Column(
@@ -189,9 +201,9 @@ class DashboardView extends StatelessWidget {
               IntrinsicHeight(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: AppSpacing.lg,
+                  spacing: sectionGap,
                   children: [
-                    Expanded(flex: 5, child: heroCard),
+                    Expanded(flex: ultraWide ? 4 : 5, child: heroCard),
                     Expanded(flex: 3, child: latencyCard),
                     Expanded(flex: 3, child: levelCard),
                   ],
@@ -214,20 +226,32 @@ class DashboardView extends StatelessWidget {
               BluetoothRouteWarningCard(routeName: btRouteName),
             ],
             SizedBox(height: sectionGap),
-            if (!isAndroid) ...[
+            if (!isAndroid && splitLower)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: sectionGap,
+                children: [
+                  Expanded(
+                    flex: 6,
+                    child: _buildNearbyReceiversCard(context),
+                  ),
+                  Expanded(flex: 5, child: telemetryCard),
+                ],
+              )
+            else if (!isAndroid) ...[
               _buildNearbyReceiversCard(context),
               SizedBox(height: sectionGap),
               telemetryCard,
             ] else if (wide)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: AppSpacing.lg,
+                spacing: sectionGap,
                 children: [
                   Expanded(
                     flex: 6,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: AppSpacing.lg,
+                      spacing: sectionGap,
                       children: [_buildBufferCard(context), telemetryCard],
                     ),
                   ),
@@ -247,7 +271,11 @@ class DashboardView extends StatelessWidget {
     );
   }
 
-  Widget _buildHeroCard(BuildContext context, {required bool wide}) {
+  Widget _buildHeroCard(
+    BuildContext context, {
+    required bool wide,
+    required bool ultraWide,
+  }) {
     final cs = context.colorScheme;
     final (statusLabel, statusTone) = _statusBadge();
     final orderedIps = DriftlessFormat.orderLocalIps(localIps);
@@ -317,7 +345,10 @@ class DashboardView extends StatelessWidget {
           active: _isStreaming,
           child: Center(
             child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.lg),
+              padding: EdgeInsets.symmetric(
+                horizontal: ultraWide ? AppSpacing.xl : AppSpacing.lg,
+                vertical: AppSpacing.lg,
+              ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 spacing: AppSpacing.lg,
@@ -413,7 +444,7 @@ class DashboardView extends StatelessWidget {
                       ScallopedHeroButton(
                         isRunning: _isRunning || awaitingPair != null,
                         busy: cancellingPair || (busy && awaitingPair == null),
-                        size: wide ? 76 : 72,
+                        size: ultraWide ? 80 : (wide ? 76 : 72),
                         semanticLabel: heroButtonLabel,
                         onPressed:
                             isAndroid ? onToggleReceiver : onToggleSender,
@@ -892,31 +923,67 @@ class DashboardView extends StatelessWidget {
                   .of(context)
                   .copyWith(color: cs.onSurfaceVariant),
             )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppSpacing.sm,
-              children: [
-                for (final entry in mergedDevices)
-                  KeyedSubtree(
-                    key: ValueKey(entry.usb?.serial ?? entry.lan!.pubkeyB64),
-                    child: _buildDeviceRow(entry),
-                  ),
-                if (hasDevices && hasOffline)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
-                    child: Divider(height: 1, thickness: 0.6),
-                  ),
-                for (final peer in offlinePeers)
-                  KeyedSubtree(
-                    key: ValueKey(('offline', peer.pubkeyB64)),
-                    child: _OfflinePeerTile(
-                      peer: peer,
-                      isPreferred: preferredPeerPubkey == peer.pubkeyB64,
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final innerWidth = constraints.maxWidth;
+                final maxColumns = innerWidth >= 1480
+                    ? 3
+                    : (innerWidth >= 880 ? 2 : 1);
+                final onlineTiles = [
+                  for (final entry in mergedDevices)
+                    KeyedSubtree(
+                      key: ValueKey(entry.usb?.serial ?? entry.lan!.pubkeyB64),
+                      child: _buildDeviceRow(entry),
                     ),
-                  ),
-              ],
+                ];
+                final offlineTiles = [
+                  for (final peer in offlinePeers)
+                    KeyedSubtree(
+                      key: ValueKey(('offline', peer.pubkeyB64)),
+                      child: _OfflinePeerTile(
+                        peer: peer,
+                        isPreferred: preferredPeerPubkey == peer.pubkeyB64,
+                      ),
+                    ),
+                ];
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppSpacing.sm,
+                  children: [
+                    ..._buildDeviceTileRows(onlineTiles, maxColumns),
+                    if (hasDevices && hasOffline)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                        child: Divider(height: 1, thickness: 0.6),
+                      ),
+                    ..._buildDeviceTileRows(offlineTiles, maxColumns),
+                  ],
+                );
+              },
             ),
     );
+  }
+
+  List<Widget> _buildDeviceTileRows(List<Widget> tiles, int maxColumns) {
+    final columns = math.min(maxColumns, tiles.length);
+    if (columns <= 1) return tiles;
+    final rows = <Widget>[];
+    for (var i = 0; i < tiles.length; i += columns) {
+      final slice = tiles.sublist(i, math.min(i + columns, tiles.length));
+      rows.add(
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: AppSpacing.sm,
+          children: [
+            for (final tile in slice) Expanded(child: tile),
+            for (var pad = slice.length; pad < columns; pad++)
+              const Expanded(child: SizedBox.shrink()),
+          ],
+        ),
+      );
+    }
+    return rows;
   }
 
   Widget _buildDeviceRow(MergedDevice entry) {
@@ -1123,21 +1190,43 @@ class _TelemetryCardState extends State<_TelemetryCard>
                       AppSpacing.lg,
                       AppSpacing.md,
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var i = 0; i < detailRows.length; i++) ...[
-                          if (i > 0) const Divider(height: 1, thickness: 0.6),
-                          detailRows[i],
-                        ],
-                      ],
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        if (constraints.maxWidth >= 820 &&
+                            detailRows.length >= 4) {
+                          final split = (detailRows.length + 1) ~/ 2;
+                          final left = detailRows.sublist(0, split);
+                          final right = detailRows.sublist(split);
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: AppSpacing.xl,
+                            children: [
+                              Expanded(child: _buildDetailColumn(left)),
+                              Expanded(child: _buildDetailColumn(right)),
+                            ],
+                          );
+                        }
+                        return _buildDetailColumn(detailRows);
+                      },
                     ),
                   )
                 : const SizedBox(width: double.infinity, height: 0),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDetailColumn(List<Widget> rows) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0) const Divider(height: 1, thickness: 0.6),
+          rows[i],
+        ],
+      ],
     );
   }
 

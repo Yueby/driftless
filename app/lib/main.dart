@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
@@ -21,6 +22,8 @@ import 'src/ui/glyphs.dart';
 import 'src/ui/l10n.dart';
 import 'src/ui/settings_view.dart';
 import 'src/ui/widgets.dart';
+import 'src/ui/window_title_bar.dart';
+import 'src/window/window_controls.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -140,6 +143,10 @@ class _DriftlessAppState extends State<DriftlessApp>
       _themeMode = _appearance.themeMode;
     }
 
+    final bannerTitleBarOffset = WindowControls.isSupported
+        ? DriftlessWindowFrame.barHeightOf(context)
+        : 0.0;
+
     return PrismApp(
       title: 'Driftless',
       debugShowCheckedModeBanner: false,
@@ -147,15 +154,28 @@ class _DriftlessAppState extends State<DriftlessApp>
       theme: _lightTheme,
       darkTheme: _darkTheme,
       liquidGlass: _viewEmpty ? null : _appearance.liquidGlass,
-      bannerTopInset: bannerBarClearance,
+      bannerTopInset: bannerBarClearance + bannerTitleBarOffset,
       localizationsDelegates: const [
         DriftlessUiLocalizations.delegate,
         DefaultWidgetsLocalizations.delegate,
       ],
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
       builder: (context, child) {
-        final size = MediaQuery.sizeOf(context);
-        return ViewScope(size: size, isMobile: size.width < 680, child: child!);
+        final fullSize = MediaQuery.sizeOf(context);
+        final barHeight = WindowControls.isSupported
+            ? DriftlessWindowFrame.barHeightOf(context)
+            : 0.0;
+        final contentSize = Size(
+          fullSize.width,
+          math.max(0.0, fullSize.height - barHeight),
+        );
+        return DriftlessWindowFrame(
+          child: ViewScope(
+            size: contentSize,
+            isMobile: contentSize.width < 680,
+            child: child!,
+          ),
+        );
       },
       home: FutureBuilder<void>(
         future: _initFuture,
@@ -1367,11 +1387,14 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   }
 
   Widget _buildActivePage(BuildContext context, {required bool isMobile}) {
-    final bottomPad = isMobile
-        ? NavigationDock.insetOf(context) + AppSpacing.xl
-        : 32.0;
-    final horizontalPad = isMobile ? AppSpacing.lg : AppSpacing.xl;
-    final maxWidth = _tabIndex == 0 ? 1120.0 : 880.0;
+    final double? maxWidth = switch ((_tabIndex, _settingsSubPage)) {
+      (0, _) => null,
+      (1, null) => null,
+      (1, SettingsSubPage.diagnostics) => 1840.0,
+      (1, SettingsSubPage.appearance) => 1440.0,
+      (1, SettingsSubPage.about) => 880.0,
+      _ => null,
+    };
 
     final Widget pageChild;
     final String scrollKey;
@@ -1545,21 +1568,11 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       );
     }
 
-    return SingleChildScrollView(
+    return AdaptivePageScrollView(
       key: ValueKey(scrollKey),
-      padding: EdgeInsets.fromLTRB(
-        horizontalPad,
-        context.contentTopPadding,
-        horizontalPad,
-        bottomPad,
-      ),
-      child: Align(
-        alignment: isMobile ? Alignment.topCenter : Alignment.topLeft,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxWidth),
-          child: pageChild,
-        ),
-      ),
+      isMobile: isMobile,
+      maxWidth: maxWidth,
+      child: pageChild,
     );
   }
 

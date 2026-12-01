@@ -4,11 +4,13 @@ import 'package:driftless/src/rust/api.dart';
 import 'package:driftless/src/ui/appearance_state.dart';
 import 'package:driftless/src/ui/appearance_view.dart';
 import 'package:driftless/src/ui/diagnostics_view.dart';
+import 'package:driftless/src/ui/glyphs.dart';
 import 'package:driftless/src/ui/l10n.dart';
 import 'package:driftless/src/ui/settings_view.dart';
 import 'package:driftless/src/ui/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 FfiEngineSnapshot _snapshot({
@@ -396,12 +398,50 @@ void main() {
       expect(find.text('接收中不可修改'), findsNWidgets(2));
       expect(find.text('接收运行中'), findsNothing);
       expect(find.text('实时生效'), findsNothing);
+      expect(find.text('关于'), findsOneWidget);
+      expect(find.text('v0.0.0-dev'), findsOneWidget);
 
       final revokePress = find
           .ancestor(of: find.text('移除'), matching: find.byType(PressSurface))
           .first;
       expect(tester.getSize(revokePress).height, greaterThanOrEqualTo(44));
       expect(tester.getSize(revokePress).width, greaterThanOrEqualTo(44));
+
+      final aboutCard = find
+          .ancestor(of: find.text('关于'), matching: find.byType(SectionCard))
+          .first;
+      expect(tester.getSize(aboutCard).height, greaterThanOrEqualTo(48));
+      final aboutNavRow = find.descendant(
+        of: aboutCard,
+        matching: find.byType(DriftlessNavRow),
+      );
+      expect(aboutNavRow, findsOneWidget);
+
+      final cs = tester.element(find.byType(SettingsView)).colorScheme;
+      final aboutInfoIcon = tester.widget<GlyphIcon>(
+        find.descendant(
+          of: aboutNavRow,
+          matching: find.byWidgetPredicate(
+            (w) => w is GlyphIcon && w.glyph == DriftlessGlyphs.info,
+          ),
+        ),
+      );
+      expect(aboutInfoIcon.color, cs.onSurfaceVariant);
+
+      // Grouped "外观与工具" nav rows omit leading badges (header already has one);
+      // standalone "关于" keeps its neutral info badge.
+      final allNavIcons = tester
+          .widgetList<GlyphIcon>(
+            find.descendant(
+              of: find.byType(DriftlessNavRow),
+              matching: find.byType(GlyphIcon),
+            ),
+          )
+          .toList();
+      expect(allNavIcons, hasLength(4)); // 3 chevrons + 1 standalone info badge
+      for (final icon in allNavIcons) {
+        expect(icon.color, cs.onSurfaceVariant);
+      }
     },
   );
 

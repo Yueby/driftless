@@ -54,163 +54,177 @@ class AppearanceView extends StatelessWidget {
         ? AppSpacing.md
         : AppSpacing.lg;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: sectionGap,
-      children: [
-        // 1. Theme Mode, Seed Swatches & Color Style
-        SectionCard(
-          info: const Info(label: '主题', glyph: DriftlessGlyphs.brightness),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  AppSpacing.xs,
-                  AppSpacing.lg,
-                  AppSpacing.lg,
+    final themeCard = SectionCard(
+      info: const Info(label: '主题', glyph: DriftlessGlyphs.brightness),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.xs,
+              AppSpacing.lg,
+              AppSpacing.lg,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: AppSpacing.sm,
+              children: [
+                Text('模式', style: context.listTitleStyle),
+                DriftlessSegmentedControl<ThemeMode>(
+                  segments: _themeModeSegments,
+                  value: settings.themeMode,
+                  onChanged: (mode) =>
+                      onChanged(settings.copyWith(themeMode: mode)),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+              ],
+            ),
+          ),
+          const CardRowDivider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.md,
+              AppSpacing.lg,
+              AppSpacing.lg,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: AppSpacing.md,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   spacing: AppSpacing.sm,
                   children: [
-                    Text('模式', style: context.listTitleStyle),
-                    DriftlessSegmentedControl<ThemeMode>(
-                      segments: _themeModeSegments,
-                      value: settings.themeMode,
-                      onChanged: (mode) =>
-                          onChanged(settings.copyWith(themeMode: mode)),
+                    Text('主题色', style: context.listTitleStyle),
+                    DriftlessChip(
+                      label: settings.useDynamicColor && hasDynamic
+                          ? '动态 · ${settings.effectiveSeedColor.hex}'
+                          : settings.effectiveSeedColor.hex,
+                      tone: ChipTone.neutral,
                     ),
                   ],
                 ),
-              ),
-              const CardRowDivider(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  AppSpacing.md,
-                  AppSpacing.lg,
-                  AppSpacing.lg,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                Wrap(
                   spacing: AppSpacing.md,
+                  runSpacing: AppSpacing.md,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      spacing: AppSpacing.sm,
-                      children: [
-                        Text('主题色', style: context.listTitleStyle),
-                        DriftlessChip(
-                          label: settings.useDynamicColor && hasDynamic
-                              ? '动态 · ${settings.effectiveSeedColor.hex}'
-                              : settings.effectiveSeedColor.hex,
-                          tone: ChipTone.neutral,
+                    if (Platform.isAndroid)
+                      _ColorSwatchButton(
+                        label: '动态色',
+                        color: settings.systemAccentColor ?? cs.primary,
+                        isDynamic: true,
+                        available: hasDynamic,
+                        selected: settings.useDynamicColor && hasDynamic,
+                        onPressed: () {
+                          if (!hasDynamic) {
+                            BannerHost.maybeOf(context)?.show(
+                              '需 Android 12 及以上版本支持壁纸动态取色',
+                              level: BannerLevel.info,
+                            );
+                            return;
+                          }
+                          onChanged(
+                            settings.copyWith(useDynamicColor: true),
+                          );
+                          BannerHost.maybeOf(context)?.show(
+                            '已启用系统动态主题色',
+                            level: BannerLevel.success,
+                          );
+                        },
+                      ),
+                    for (final preset in kSeedColorPresets)
+                      _ColorSwatchButton(
+                        label: preset.label,
+                        color: preset.color,
+                        selected:
+                            (!settings.useDynamicColor || !hasDynamic) &&
+                            settings.seedColor == preset.color,
+                        onPressed: () => onChanged(
+                          settings.copyWith(
+                            useDynamicColor: false,
+                            seedColor: preset.color,
+                          ),
                         ),
-                      ],
-                    ),
-                    Wrap(
-                      spacing: AppSpacing.md,
-                      runSpacing: AppSpacing.md,
-                      children: [
-                        if (Platform.isAndroid)
-                          _ColorSwatchButton(
-                            label: '动态色',
-                            color: settings.systemAccentColor ?? cs.primary,
-                            isDynamic: true,
-                            available: hasDynamic,
-                            selected: settings.useDynamicColor && hasDynamic,
-                            onPressed: () {
-                              if (!hasDynamic) {
-                                BannerHost.maybeOf(context)?.show(
-                                  '需 Android 12 及以上版本支持壁纸动态取色',
-                                  level: BannerLevel.info,
-                                );
-                                return;
-                              }
-                              onChanged(
-                                settings.copyWith(useDynamicColor: true),
-                              );
-                              BannerHost.maybeOf(context)?.show(
-                                '已启用系统动态主题色',
-                                level: BannerLevel.success,
-                              );
-                            },
-                          ),
-                        for (final preset in kSeedColorPresets)
-                          _ColorSwatchButton(
-                            label: preset.label,
-                            color: preset.color,
-                            selected:
-                                (!settings.useDynamicColor || !hasDynamic) &&
-                                settings.seedColor == preset.color,
-                            onPressed: () => onChanged(
-                              settings.copyWith(
-                                useDynamicColor: false,
-                                seedColor: preset.color,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                      ),
                   ],
                 ),
-              ),
-              const CardRowDivider(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  AppSpacing.md,
-                  AppSpacing.lg,
-                  AppSpacing.lg,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: AppSpacing.sm,
-                  children: [
-                    Text('色彩风格', style: context.listTitleStyle),
-                    DriftlessSegmentedControl<ColorStyle>(
-                      segments: _colorStyleSegments,
-                      value: settings.colorStyle,
-                      onChanged: (style) =>
-                          onChanged(settings.copyWith(colorStyle: style)),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+          const CardRowDivider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.md,
+              AppSpacing.lg,
+              AppSpacing.lg,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: AppSpacing.sm,
+              children: [
+                Text('色彩风格', style: context.listTitleStyle),
+                DriftlessSegmentedControl<ColorStyle>(
+                  segments: _colorStyleSegments,
+                  value: settings.colorStyle,
+                  onChanged: (style) =>
+                      onChanged(settings.copyWith(colorStyle: style)),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
 
-        // 2. Liquid Glass
-        SectionCard(
-          info: const Info(label: '液态玻璃', glyph: DriftlessGlyphs.sparkle),
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.xs,
-            AppSpacing.lg,
-            AppSpacing.lg,
-          ),
-          child: DriftlessSegmentedControl<String>(
-            segments: _glassSegments,
-            value: _glassKey,
-            onChanged: (key) {
-              final next = switch (key) {
-                'standard' => settings.copyWith(
-                  liquidGlass: LiquidGlassQuality.standard,
-                ),
-                'ultra' => settings.copyWith(
-                  liquidGlass: LiquidGlassQuality.ultra,
-                ),
-                _ => settings.copyWith(clearLiquidGlass: true),
-              };
-              onChanged(next);
-            },
-          ),
-        ),
-      ],
+    final glassCard = SectionCard(
+      info: const Info(label: '液态玻璃', glyph: DriftlessGlyphs.sparkle),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.xs,
+        AppSpacing.lg,
+        AppSpacing.lg,
+      ),
+      child: DriftlessSegmentedControl<String>(
+        segments: _glassSegments,
+        value: _glassKey,
+        onChanged: (key) {
+          final next = switch (key) {
+            'standard' => settings.copyWith(
+              liquidGlass: LiquidGlassQuality.standard,
+            ),
+            'ultra' => settings.copyWith(
+              liquidGlass: LiquidGlassQuality.ultra,
+            ),
+            _ => settings.copyWith(clearLiquidGlass: true),
+          };
+          onChanged(next);
+        },
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 960) {
+          return AdaptiveCardColumns(
+            gap: constraints.maxWidth >= 1320
+                ? AppSpacing.xl
+                : AppSpacing.lg,
+            flexes: const [3, 2],
+            columns: [
+              [themeCard],
+              [glassCard],
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: sectionGap,
+          children: [themeCard, glassCard],
+        );
+      },
     );
   }
 }
