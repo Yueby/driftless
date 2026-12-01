@@ -4,7 +4,7 @@
 #
 # -From defaults to the tag before -To (or the first commit when there is none).
 # Subjects starting with feat:/fix:/perf: are grouped under that heading; subjects without a
-# prefix are sorted by their first word (Fix..., Add...), everything else lands under "其他".
+# prefix are sorted by their first word (Fix..., Add...), everything else lands under "Other".
 param(
     [string]$From = '',
     [string]$To = 'HEAD',
@@ -15,8 +15,12 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if (-not $From) {
+    # Windows PowerShell 5.1 turns native stderr into a terminating error under 'Stop'.
+    $ErrorActionPreference = 'Continue'
     $previous = git describe --tags --abbrev=0 "$To^" 2>$null
-    if ($LASTEXITCODE -eq 0 -and $previous) { $From = $previous.Trim() }
+    $describeFailed = $LASTEXITCODE -ne 0
+    $ErrorActionPreference = 'Stop'
+    if (-not $describeFailed -and $previous) { $From = $previous.Trim() }
 }
 $range = if ($From) { "$From..$To" } else { $To }
 $subjects = @(git log $range --no-merges --pretty=format:%s)
@@ -24,28 +28,28 @@ if ($LASTEXITCODE -ne 0) { throw "git log $range failed" }
 
 # Heading order is also the output order.
 $groups = [ordered]@{
-    '新功能' = @()
-    '修复'   = @()
-    '优化'   = @()
-    '其他'   = @()
+    'Features'     = @()
+    'Fixes'        = @()
+    'Improvements' = @()
+    'Other'        = @()
 }
 
 function Get-Group([string]$subject) {
     if ($subject -match '^(?<type>[a-z]+)(\([^)]*\))?!?:\s*(?<text>.+)$') {
         $text = $Matches.text
         switch ($Matches.type) {
-            'feat'     { return @('新功能', $text) }
-            'fix'      { return @('修复', $text) }
-            'perf'     { return @('优化', $text) }
-            'refactor' { return @('优化', $text) }
-            default    { return @('其他', $text) }
+            'feat'     { return @('Features', $text) }
+            'fix'      { return @('Fixes', $text) }
+            'perf'     { return @('Improvements', $text) }
+            'refactor' { return @('Improvements', $text) }
+            default    { return @('Other', $text) }
         }
     }
     switch -Regex ($subject) {
-        '^(Add|Support|Show|Start|Introduce|Allow|Enable)\b' { return @('新功能', $subject) }
-        '^(Fix|Repair|Handle|Stop|Retry|Prevent)\b'           { return @('修复', $subject) }
-        '^(Improve|Limit|Reduce|Speed|Raise|Run|Tune|Use)\b'  { return @('优化', $subject) }
-        default                                               { return @('其他', $subject) }
+        '^(Add|Support|Show|Start|Introduce|Allow|Enable)\b' { return @('Features', $subject) }
+        '^(Fix|Repair|Handle|Stop|Retry|Prevent)\b'           { return @('Fixes', $subject) }
+        '^(Improve|Limit|Reduce|Speed|Raise|Run|Tune|Use)\b'  { return @('Improvements', $subject) }
+        default                                               { return @('Other', $subject) }
     }
 }
 
@@ -54,7 +58,7 @@ foreach ($subject in $subjects) {
     if (-not $subject) { continue }
     $group, $text = Get-Group $subject
     # Release housekeeping is noise in user-facing notes.
-    if ($text -match '^(Release|Bump version)\b') { continue }
+    if ($text -match '^(Release|Bump version|Initial commit)\b') { continue }
     $groups[$group] += $text
 }
 
@@ -66,11 +70,11 @@ foreach ($name in $groups.Keys) {
     $lines.Add('')
 }
 if ($lines.Count -eq 0) {
-    $lines.Add('这个版本没有记录到用户可见的变更。')
+    $lines.Add('No user-visible changes were recorded for this release.')
     $lines.Add('')
 }
 if ($From -and $Repository) {
-    $lines.Add("**完整变更**：https://github.com/$Repository/compare/$From...$To")
+    $lines.Add("**Full changelog**: https://github.com/$Repository/compare/$From...$To")
 }
 
 $text = ($lines -join "`n").TrimEnd() + "`n"
