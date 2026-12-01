@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Updates download into the app cache (Dart's Directory.systemTemp). -->
-    <cache-path name="updates" path="." />
+    <cache-path name="updates" path="updates/" />
 </paths>

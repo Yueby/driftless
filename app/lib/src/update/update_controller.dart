@@ -31,7 +31,7 @@ class UpdateController extends ChangeNotifier {
   final UpdateService _service;
   final AppVersion current;
   final UpdatePlatform? _platform;
-  final Directory? _downloadDirectory;
+  final Future<Directory> Function()? _downloadDirectory;
 
   UpdateStage _stage = UpdateStage.idle;
   ReleaseInfo? _release;
@@ -100,9 +100,11 @@ class UpdateController extends ChangeNotifier {
     _progress = 0;
     _set(UpdateStage.downloading);
     try {
+      final directory =
+          await _downloadDirectory?.call() ?? Directory.systemTemp;
       _file = await _service.download(
         asset,
-        _downloadDirectory ?? Directory.systemTemp,
+        directory,
         isCancelled: () => _cancelRequested,
         onProgress: (received, total) {
           _progress = total > 0 ? received / total : null;
@@ -128,6 +130,9 @@ class UpdateController extends ChangeNotifier {
     if (file == null || _stage != UpdateStage.downloaded) return false;
     try {
       return await PlatformActions.installUpdate(file);
+    } on UpdateException catch (error) {
+      _set(UpdateStage.failed, error: error.message);
+      return false;
     } catch (error) {
       _set(UpdateStage.failed, error: '无法启动安装：$error');
       return false;

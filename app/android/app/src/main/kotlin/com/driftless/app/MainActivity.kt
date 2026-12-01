@@ -1,6 +1,7 @@
 package com.driftless.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
@@ -98,12 +99,22 @@ class MainActivity : FlutterActivity() {
                             result.success(null)
                         }
                     }
+                    "getUpdateDir" -> {
+                        val directory = File(cacheDir, "updates")
+                        directory.mkdirs()
+                        if (directory.isDirectory) {
+                            result.success(directory.path)
+                        } else {
+                            result.error("UPDATE_DIR_FAILED", "无法创建更新下载目录。", null)
+                        }
+                    }
                     "installApk" -> {
                         val path = call.argument<String>("path")
-                        if (path == null) {
-                            result.error("INVALID_PATH", "缺少安装包路径。", null)
-                        } else {
-                            result.success(installApk(File(path)))
+                        val file = path?.let { File(it) }
+                        when {
+                            file == null -> result.error("INSTALL_FAILED", "缺少安装包路径。", null)
+                            !file.isFile -> result.error("INSTALL_FAILED", "安装包已不存在，请重新下载。", null)
+                            else -> result.success(installApk(file))
                         }
                     }
                     "getLocalIps" -> result.success(localIps())
@@ -112,7 +123,19 @@ class MainActivity : FlutterActivity() {
                 }
             } catch (error: Exception) {
                 Log.e("MainActivity", "Service command failed: ${call.method}", error)
-                result.error("SERVICE_ERROR", "音频服务操作失败，请重试。", null)
+                when (call.method) {
+                    "getUpdateDir" -> result.error("UPDATE_DIR_FAILED", "无法创建更新下载目录。", null)
+                    "installApk" -> {
+                        val message = when (error) {
+                            is IllegalArgumentException -> "无法共享安装包，请重新下载。"
+                            is ActivityNotFoundException -> "系统缺少安装应用或管理安装权限的界面。"
+                            is SecurityException -> "系统拒绝访问安装包或启动安装界面。"
+                            else -> "无法打开系统安装界面，请重试。"
+                        }
+                        result.error("INSTALL_FAILED", message, null)
+                    }
+                    else -> result.error("SERVICE_ERROR", "音频服务操作失败，请重试。", null)
+                }
             }
         }
     }

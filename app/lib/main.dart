@@ -10,6 +10,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'src/bridge.dart';
 import 'src/rust/api.dart';
 import 'src/settings_store.dart';
+import 'src/update/platform_actions.dart';
 import 'src/update/update_controller.dart';
 import 'src/ui/about_view.dart';
 import 'src/ui/appearance_state.dart';
@@ -258,7 +259,11 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   int _tabIndex = 0;
   SettingsSubPage? _settingsSubPage;
   bool _sidebarExpanded = true;
-  final _updates = UpdateController();
+  final _updates = UpdateController(
+    downloadDirectory: Platform.isAndroid
+        ? PlatformActions.getUpdateDirectory
+        : null,
+  );
 
   // ScaffoldBar notifiers
   final _barNotifier = ValueNotifier<int>(0);

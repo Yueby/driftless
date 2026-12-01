@@ -53,13 +53,19 @@ class ReleaseInfo {
   final String pageUrl;
   final List<ReleaseAsset> assets;
 
+  static final _installerName = RegExp(
+    r'^Driftless(-Setup)?-[0-9A-Za-z.\-]+\.(exe|apk)$',
+  );
+
   /// The installer for [platform]: `Driftless-Setup-<v>.exe` on Windows, `Driftless-<v>.apk`
   /// on Android.
   ReleaseAsset? assetFor(UpdatePlatform platform) {
     bool matches(ReleaseAsset asset) {
-      final name = asset.name.toLowerCase();
+      final name = asset.name;
+      if (!_installerName.hasMatch(name)) return false;
       return switch (platform) {
-        UpdatePlatform.windows => name.endsWith('.exe') && name.contains('setup'),
+        UpdatePlatform.windows =>
+          name.endsWith('.exe') && name.contains('Setup'),
         UpdatePlatform.android => name.endsWith('.apk'),
       };
     }
@@ -80,7 +86,11 @@ class ReleaseInfo {
       if (item is! Map<String, dynamic>) continue;
       final name = item['name'];
       final url = item['browser_download_url'];
-      if (name is! String || url is! String) continue;
+      if (name is! String ||
+          url is! String ||
+          !url.startsWith('$projectUrl/')) {
+        continue;
+      }
       final digest = item['digest'];
       assets.add(
         ReleaseAsset(
@@ -93,11 +103,14 @@ class ReleaseInfo {
         ),
       );
     }
+    final pageUrl = json['html_url'];
     return ReleaseInfo(
       tag: tag,
       version: version,
       notes: (json['body'] as String? ?? '').trim(),
-      pageUrl: json['html_url'] as String? ?? '$projectUrl/releases',
+      pageUrl: pageUrl is String && pageUrl.startsWith('$projectUrl/')
+          ? pageUrl
+          : '$projectUrl/releases',
       assets: assets,
     );
   }
@@ -172,7 +185,10 @@ class UpdateService {
       throw const UpdateException('这个发布缺少校验信息，已拒绝下载。');
     }
     await directory.create(recursive: true);
-    final target = File('${directory.path}${Platform.pathSeparator}${asset.name}');
+    final fileName = asset.name.endsWith('.apk')
+        ? 'Driftless-update.apk'
+        : 'Driftless-update.exe';
+    final target = File('${directory.path}${Platform.pathSeparator}$fileName');
     final partial = File('${target.path}.part');
     final client = _client();
     IOSink? sink;
@@ -184,16 +200,22 @@ class UpdateService {
       if (response.statusCode != HttpStatus.ok) {
         throw UpdateException('下载失败（HTTP ${response.statusCode}）。');
       }
-      final total = response.contentLength > 0 ? response.contentLength : asset.size;
+      final total = asset.size > 0 ? asset.size : response.contentLength;
       sink = partial.openWrite();
       var received = 0;
       await for (final chunk in response.timeout(const Duration(seconds: 30))) {
         if (isCancelled?.call() ?? false) {
           throw const UpdateException('已取消下载。');
         }
-        sink.add(chunk);
         received += chunk.length;
+        if (asset.size > 0 && received > asset.size) {
+          throw const UpdateException('下载内容超过发布的安装包大小，已丢弃。');
+        }
+        sink.add(chunk);
         onProgress?.call(received, total);
+      }
+      if (asset.size > 0 && received != asset.size) {
+        throw const UpdateException('下载内容不足发布的安装包大小，已丢弃。');
       }
       await sink.close();
       sink = null;

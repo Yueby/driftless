@@ -20,11 +20,22 @@ class PlatformActions {
     if (Platform.isAndroid) {
       await _channel.invokeMethod<void>('openUrl', {'url': url});
     } else if (Platform.isWindows) {
+      if (!url.startsWith('https://')) {
+        throw const UpdateException('只能打开 https 链接。');
+      }
       await Process.start('rundll32', [
         'url.dll,FileProtocolHandler',
         url,
       ], mode: ProcessStartMode.detached);
     }
+  }
+
+  static Future<Directory> getUpdateDirectory() async {
+    final path = await _invokeUpdateMethod<String>('getUpdateDir');
+    if (path == null || path.isEmpty) {
+      throw const UpdateException('无法获取更新下载目录。');
+    }
+    return Directory(path);
   }
 
   /// Hands the downloaded installer to the OS.
@@ -44,11 +55,22 @@ class PlatformActions {
       return true;
     }
     if (Platform.isAndroid) {
-      return await _channel.invokeMethod<bool>('installApk', {
+      return await _invokeUpdateMethod<bool>('installApk', {
             'path': installer.path,
           }) ??
           false;
     }
     return false;
+  }
+
+  static Future<T?> _invokeUpdateMethod<T>(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async {
+    try {
+      return await _channel.invokeMethod<T>(method, arguments);
+    } on PlatformException catch (error) {
+      throw UpdateException(error.message ?? '系统更新操作失败，请重试。');
+    }
   }
 }
