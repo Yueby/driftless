@@ -258,7 +258,7 @@ class DriftlessAudioService : Service() {
         )
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_headset)
+            .setSmallIcon(R.drawable.ic_stat_driftless)
             .setContentTitle(mode.title)
             .setContentText(text)
             .setContentIntent(open)
@@ -295,7 +295,7 @@ class DriftlessAudioService : Service() {
         val text = "校验码 $sas · 允许后该设备将成为信任设备"
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, PAIRING_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_headset)
+            .setSmallIcon(R.drawable.ic_stat_driftless)
             .setContentTitle("「$name」请求配对")
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
