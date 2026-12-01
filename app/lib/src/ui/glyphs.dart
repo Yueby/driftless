@@ -368,4 +368,91 @@ abstract final class DriftlessGlyphs {
     ], role: GlyphRole.line),
     GlyphBox(15.1, 6.6, 18.9, 10.2, 0.9, role: GlyphRole.line),
   ]);
+
+  /// Info circle for the About entry and app information.
+  static const info = Glyph([
+    GlyphCircle(12.0, 12.0, 8.6),
+    GlyphCircle(12.0, 8.2, 1.0, role: GlyphRole.detail, solid: true),
+    GlyphPolyline([
+      GlyphVertex(12.0, 11.4),
+      GlyphVertex(12.0, 16.0),
+    ], role: GlyphRole.detail),
+  ]);
+
+  /// Downward tray-arrow icon for downloading updates.
+  static const download = Glyph([
+    GlyphPolyline([
+      GlyphVertex(12.0, 3.8),
+      GlyphVertex(12.0, 14.5),
+    ], role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(8.2, 10.7),
+      GlyphVertex(12.0, 14.5, 0.4),
+      GlyphVertex(15.8, 10.7),
+    ], role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(4.5, 13.8),
+      GlyphVertex(4.5, 18.8, 1.8),
+      GlyphVertex(19.5, 18.8, 1.8),
+      GlyphVertex(19.5, 13.8),
+    ], role: GlyphRole.line),
+  ]);
+
+  /// Document / release notes page glyph.
+  static const document = Glyph([
+    GlyphBox(5.2, 3.6, 18.8, 20.4, 2.6),
+    GlyphPolyline([
+      GlyphVertex(8.8, 8.8),
+      GlyphVertex(15.2, 8.8),
+    ], role: GlyphRole.detail),
+    GlyphPolyline([
+      GlyphVertex(8.8, 12.4),
+      GlyphVertex(15.2, 12.4),
+    ], role: GlyphRole.detail),
+    GlyphPolyline([
+      GlyphVertex(8.8, 16.0),
+      GlyphVertex(12.8, 16.0),
+    ], role: GlyphRole.detail),
+  ]);
+
+  /// Speech bubble glyph for issue reports and feedback.
+  static const feedback = Glyph([
+    GlyphPath(
+      'M5.2 4.6H18.8A2.2 2.2 0 0 1 21 6.8V15.4A2.2 2.2 0 0 1 18.8 17.6'
+      'H10.6L6.2 20.8V17.6H5.2A2.2 2.2 0 0 1 3 15.4V6.8A2.2 2.2 0 0 1 5.2 4.6Z',
+    ),
+    GlyphPolyline([
+      GlyphVertex(8.0, 9.6),
+      GlyphVertex(16.0, 9.6),
+    ], role: GlyphRole.detail),
+    GlyphPolyline([
+      GlyphVertex(8.0, 12.8),
+      GlyphVertex(13.2, 12.8),
+    ], role: GlyphRole.detail),
+  ]);
+
+  /// Horizontal bar for the custom desktop title bar minimize button.
+  static const windowMinimize = Glyph([
+    GlyphPolyline([
+      GlyphVertex(6.0, 12.0),
+      GlyphVertex(18.0, 12.0),
+    ], role: GlyphRole.line),
+  ]);
+
+  /// Rounded square for the custom desktop title bar maximize button.
+  static const windowMaximize = Glyph([
+    GlyphBox(6.0, 6.0, 18.0, 18.0, 2.0, role: GlyphRole.line),
+  ]);
+
+  /// Layered window frames for the custom desktop title bar restore button.
+  static const windowRestore = Glyph([
+    GlyphBox(5.2, 8.8, 15.2, 18.8, 1.8, role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(8.8, 7.9),
+      GlyphVertex(8.8, 5.2, 1.5),
+      GlyphVertex(18.8, 5.2, 1.8),
+      GlyphVertex(18.8, 15.2, 1.5),
+      GlyphVertex(16.1, 15.2),
+    ], role: GlyphRole.line),
+  ]);
 }

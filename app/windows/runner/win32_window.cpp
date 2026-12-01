@@ -1,7 +1,9 @@
 #include "win32_window.h"
 
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <flutter_windows.h>
+#include <windowsx.h>
 
 #include "resource.h"
 
@@ -35,6 +37,45 @@ using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
 // scale factor
 int Scale(int source, double scale_factor) {
   return static_cast<int>(source * scale_factor);
+}
+
+void ExtendWindowFrame(HWND window) {
+  const MARGINS margins = {1, 1, 1, 1};
+  DwmExtendFrameIntoClientArea(window, &margins);
+}
+
+LRESULT FrameHitTest(HWND window, LPARAM position) {
+  RECT bounds;
+  const POINT cursor = {GET_X_LPARAM(position), GET_Y_LPARAM(position)};
+  if (IsZoomed(window) || !GetWindowRect(window, &bounds) ||
+      !PtInRect(&bounds, cursor)) {
+    return HTCLIENT;
+  }
+
+  const int border = MulDiv(6, GetDpiForWindow(window), USER_DEFAULT_SCREEN_DPI);
+  const bool left = cursor.x < bounds.left + border;
+  const bool right = cursor.x >= bounds.right - border;
+  if (cursor.y < bounds.top + border) {
+    return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+  }
+  if (cursor.y >= bounds.bottom - border) {
+    return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+  }
+  return left ? HTLEFT : right ? HTRIGHT : HTCLIENT;
+}
+
+LRESULT CALLBACK ChildWindowProc(HWND window, UINT message, WPARAM wparam,
+                                 LPARAM lparam, UINT_PTR subclass_id,
+                                 DWORD_PTR) {
+  if (message == WM_NCHITTEST &&
+      FrameHitTest(GetParent(window), lparam) != HTCLIENT) {
+    // Let the parent handle cursor feedback and native resizing at the edge.
+    return HTTRANSPARENT;
+  }
+  if (message == WM_NCDESTROY) {
+    RemoveWindowSubclass(window, ChildWindowProc, subclass_id);
+  }
+  return DefSubclassProc(window, message, wparam, lparam);
 }
 
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
@@ -144,6 +185,10 @@ bool Win32Window::Create(const std::wstring& title,
     return false;
   }
 
+  ExtendWindowFrame(window);
+  SetWindowPos(window, nullptr, 0, 0, 0, 0,
+               SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                   SWP_NOACTIVATE);
   UpdateTheme(window);
 
   return OnCreate();
@@ -179,6 +224,32 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_NCCALCSIZE: {
+      if (IsZoomed(hwnd)) {
+        RECT* client = wparam ? &reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam)->rgrc[0]
+                              : reinterpret_cast<RECT*>(lparam);
+        MONITORINFO monitor = {};
+        monitor.cbSize = sizeof(monitor);
+        RECT visible;
+        if (GetMonitorInfo(MonitorFromRect(client, MONITOR_DEFAULTTONEAREST),
+                           &monitor) &&
+            IntersectRect(&visible, client, &monitor.rcWork)) {
+          *client = visible;
+        }
+      }
+      return 0;
+    }
+
+    case WM_NCHITTEST:
+      return FrameHitTest(hwnd, lparam);
+
+    case WM_NCACTIVATE:
+      return DefWindowProc(hwnd, message, wparam, -1);
+
+    case WM_DWMCOMPOSITIONCHANGED:
+      ExtendWindowFrame(hwnd);
+      break;
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();
@@ -222,6 +293,7 @@ Win32Window::MessageHandler(HWND hwnd,
 }
 
 void Win32Window::Destroy() {
+  child_content_ = nullptr;
   OnDestroy();
 
   if (window_handle_) {
@@ -238,7 +310,10 @@ Win32Window* Win32Window::GetThisFromHandle(HWND const window) noexcept {
       GetWindowLongPtr(window, GWLP_USERDATA));
 }
 
-void Win32Window::SetChildContent(HWND content) {
+bool Win32Window::SetChildContent(HWND content) {
+  if (!SetWindowSubclass(content, ChildWindowProc, 0, 0)) {
+    return false;
+  }
   child_content_ = content;
   SetParent(content, window_handle_);
   RECT frame = GetClientArea();
@@ -247,6 +322,7 @@ void Win32Window::SetChildContent(HWND content) {
              frame.bottom - frame.top, true);
 
   SetFocus(child_content_);
+  return true;
 }
 
 RECT Win32Window::GetClientArea() {
