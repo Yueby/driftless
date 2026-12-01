@@ -85,6 +85,13 @@ mod playback;
 #[cfg(target_os = "android")]
 pub use playback::AndroidPlaybackStream;
 
+#[cfg(target_os = "android")]
+mod capture;
+#[cfg(target_os = "android")]
+pub use capture::{
+    push_playback_capture, start_playback_capture, stop_playback_capture, AndroidCapture,
+};
+
 #[cfg(not(target_os = "android"))]
 pub struct AndroidPlaybackStream {
     _private: (),

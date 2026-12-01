@@ -1,6 +1,6 @@
 use crate::api;
 use driftless_engine::Engine;
-use jni::objects::{JClass, JObject, JString};
+use jni::objects::{JByteBuffer, JClass, JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring, JavaVM, JNI_VERSION_1_6};
 use jni::JNIEnv;
 use std::ffi::c_void;
@@ -141,6 +141,51 @@ pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeStopEngine(
     if let Err(error) = api::stop_engine() {
         throw_error(&mut env, error);
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeCaptureStart(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    sample_rate: jint,
+) -> jboolean {
+    jboolean::from(u32::try_from(sample_rate).is_ok_and(driftless_engine::start_playback_capture))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_driftless_app_NativeBridge_nativePushCapture(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    buffer: JByteBuffer<'_>,
+    frames: jint,
+) {
+    let Some(samples) = usize::try_from(frames)
+        .ok()
+        .and_then(|count| count.checked_mul(2))
+    else {
+        return;
+    };
+    let (Ok(address), Ok(capacity)) = (
+        env.get_direct_buffer_address(&buffer),
+        env.get_direct_buffer_capacity(&buffer),
+    ) else {
+        return;
+    };
+    if samples > capacity / size_of::<f32>() || !address.cast::<f32>().is_aligned() {
+        return;
+    }
+    // Kotlin owns this native-order direct buffer and reuses it on the calling thread
+    // after JNI returns. The ring copies the initialized stereo samples before then.
+    let samples = unsafe { std::slice::from_raw_parts(address.cast::<f32>(), samples) };
+    driftless_engine::push_playback_capture(samples);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_driftless_app_NativeBridge_nativeCaptureStop(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) {
+    driftless_engine::stop_playback_capture();
 }
 
 #[no_mangle]

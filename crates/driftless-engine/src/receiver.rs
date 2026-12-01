@@ -52,6 +52,8 @@ pub struct ReceiverConfig {
     pub port: u16,
     pub target_buffer_ms: f64,
     pub try_exclusive: bool,
+    /// WASAPI render endpoint ID. When absent, playback follows the system default.
+    pub output_device_id: Option<String>,
     pub headless_sink_rate: Option<u32>,
     pub adaptive_jitter: bool,
     pub allow_unencrypted: bool,
@@ -321,10 +323,14 @@ fn run(
     let dsp = {
         let receiver = Arc::clone(receiver);
         let (headless_rate, try_exclusive) = (config.headless_sink_rate, config.try_exclusive);
+        let output_device_id = config.output_device_id.clone();
         Worker::spawn("audio-dsp", move |stop| {
-            // The DSP loop refills an 8 ms AAudio ring; any scheduling stall becomes an underrun.
+            // Scheduling stalls can empty the playback ring between refills.
+            #[cfg(target_os = "windows")]
+            let _priority = driftless_platform_win::raise_media_thread_priority();
             raise_receiver_thread_priority();
-            let mut sink = match Sink::open(headless_rate, try_exclusive, 2048) {
+            let output_device_id = output_device_id.as_deref();
+            let mut sink = match Sink::open(headless_rate, try_exclusive, output_device_id, 2048) {
                 Ok(sink) => sink,
                 Err(error) => {
                     let _ = output_ready.send(Err(error));
@@ -338,6 +344,7 @@ fn run(
                 &mut sink,
                 headless_rate,
                 try_exclusive,
+                output_device_id,
                 [packet_rx, tcp_packet_rx],
                 stop,
             ) {
@@ -351,6 +358,8 @@ fn run(
     let media = {
         let receiver = Arc::clone(receiver);
         Worker::spawn("audio-udp-rx", move |stop| {
+            #[cfg(target_os = "windows")]
+            let _priority = driftless_platform_win::raise_media_thread_priority();
             raise_receiver_thread_priority();
             receive_media(&udp, &receiver, session_rx, packet_tx, stop)
         })?
@@ -1079,6 +1088,7 @@ fn run_dsp(
     sink: &mut Sink,
     headless_rate: Option<u32>,
     try_exclusive: bool,
+    output_device_id: Option<&str>,
     mut packet_queues: [Consumer<ReceivedPacket>; 2],
     stop: &AtomicBool,
 ) -> io::Result<()> {
@@ -1090,7 +1100,7 @@ fn run_dsp(
         if sink.disconnected() {
             let capacity = (sink.info.burst * 8).max(2048);
             sink.close();
-            *sink = Sink::open(headless_rate, try_exclusive, capacity)?;
+            *sink = Sink::open(headless_rate, try_exclusive, output_device_id, capacity)?;
             let mut output = receiver.output.write().unwrap();
             *output = Some(sink.info.clone());
             if let Some(session) = receiver.session.lock().unwrap().as_mut() {
@@ -1411,6 +1421,11 @@ enum SinkBackend {
         playback: Option<driftless_platform_android::AndroidPlaybackStream>,
         metrics: Arc<driftless_platform_android::AndroidPlaybackMetrics>,
     },
+    #[cfg(target_os = "windows")]
+    Windows {
+        playback: Option<driftless_platform_win::WinPlaybackStream>,
+        metrics: Arc<driftless_platform_win::WinPlaybackMetrics>,
+    },
 }
 
 struct HeadlessMetrics {
@@ -1424,7 +1439,16 @@ struct HeadlessMetrics {
 }
 
 impl Sink {
-    fn open(headless_rate: Option<u32>, try_exclusive: bool, capacity: usize) -> io::Result<Self> {
+    fn open(
+        headless_rate: Option<u32>,
+        try_exclusive: bool,
+        output_device_id: Option<&str>,
+        capacity: usize,
+    ) -> io::Result<Self> {
+        #[cfg(not(target_os = "android"))]
+        let _ = try_exclusive;
+        #[cfg(not(target_os = "windows"))]
+        let _ = output_device_id;
         if let Some(rate) = headless_rate {
             return Self::headless(rate);
         }
@@ -1457,12 +1481,31 @@ impl Sink {
                 },
             })
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(target_os = "windows")]
         {
-            let _ = (try_exclusive, capacity);
+            let (playback, producer, metrics) =
+                driftless_platform_win::WinPlaybackStream::open(output_device_id, capacity)
+                    .map_err(io::Error::other)?;
+            let info = playback.info();
+            Ok(Self {
+                info: OutputInfo {
+                    rate: info.sample_rate,
+                    burst: info.frames_per_burst as usize,
+                    sharing: Some("Shared".into()),
+                },
+                producer,
+                backend: SinkBackend::Windows {
+                    playback: Some(playback),
+                    metrics,
+                },
+            })
+        }
+        #[cfg(not(any(target_os = "android", target_os = "windows")))]
+        {
+            let _ = capacity;
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "audio receiver output requires Android (or headless test sink)",
+                "audio receiver output requires Android or Windows (or a headless test sink)",
             ))
         }
     }
@@ -1555,12 +1598,20 @@ impl Sink {
             SinkBackend::Android { playback, .. } => {
                 playback.as_ref().is_some_and(|p| p.is_disconnected())
             }
+            #[cfg(target_os = "windows")]
+            SinkBackend::Windows { playback, .. } => {
+                playback.as_ref().is_some_and(|p| p.is_disconnected())
+            }
         }
     }
 
     fn close(&mut self) {
         #[cfg(target_os = "android")]
         if let SinkBackend::Android { playback, .. } = &mut self.backend {
+            drop(playback.take());
+        }
+        #[cfg(target_os = "windows")]
+        if let SinkBackend::Windows { playback, .. } = &mut self.backend {
             drop(playback.take());
         }
     }
@@ -1572,6 +1623,8 @@ impl Sink {
             }
             #[cfg(target_os = "android")]
             SinkBackend::Android { metrics, .. } => metrics.set_stream_playing(playing),
+            #[cfg(target_os = "windows")]
+            SinkBackend::Windows { metrics, .. } => metrics.set_stream_playing(playing),
         }
     }
 
@@ -1580,6 +1633,8 @@ impl Sink {
             SinkBackend::Headless { metrics, .. } => metrics.underruns.load(Ordering::Relaxed),
             #[cfg(target_os = "android")]
             SinkBackend::Android { metrics, .. } => metrics.underruns(),
+            #[cfg(target_os = "windows")]
+            SinkBackend::Windows { metrics, .. } => metrics.underruns(),
         }
     }
 
@@ -1590,6 +1645,8 @@ impl Sink {
             }
             #[cfg(target_os = "android")]
             SinkBackend::Android { metrics, .. } => metrics.output_latency_ms(),
+            #[cfg(target_os = "windows")]
+            SinkBackend::Windows { metrics, .. } => metrics.output_latency_ms(),
         }
     }
 
@@ -1600,6 +1657,8 @@ impl Sink {
             }
             #[cfg(target_os = "android")]
             SinkBackend::Android { metrics, .. } => metrics.rms_dbfs(),
+            #[cfg(target_os = "windows")]
+            SinkBackend::Windows { metrics, .. } => metrics.rms_dbfs(),
         }
     }
 
@@ -1610,6 +1669,8 @@ impl Sink {
             }
             #[cfg(target_os = "android")]
             SinkBackend::Android { metrics, .. } => metrics.peak_dbfs(),
+            #[cfg(target_os = "windows")]
+            SinkBackend::Windows { metrics, .. } => metrics.peak_dbfs(),
         }
     }
 }

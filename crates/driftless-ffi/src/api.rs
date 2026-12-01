@@ -431,6 +431,7 @@ fn parse_capture_mode(
             device_id,
             shrink_period: true,
         }),
+        "android_playback" => Ok(SenderCaptureMode::AndroidPlayback),
         "test_tone" => Ok(SenderCaptureMode::TestTone {
             freq_hz: 440.0,
             sample_rate: 48_000,
@@ -539,6 +540,7 @@ pub fn start_audio_receiver(
             port,
             target_buffer_ms,
             try_exclusive,
+            output_device_id: None,
             headless_sink_rate: None,
             adaptive_jitter,
             allow_unencrypted: false,

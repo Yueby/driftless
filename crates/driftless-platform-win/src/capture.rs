@@ -1,17 +1,14 @@
 use super::{CaptureChunkMeta, CaptureFormatInfo, Result, WinCaptureConfig, WinCaptureMode};
 use crate::wasapi_probe::{
-    sample_decoder, selected_device, shared_events, wait_event, ComApartment, Keepalive,
-    ProAudioThread, RunningStream, WATCHDOG_MS,
+    sample_decoder, selected_device, shared_events, wait_event, watch_default_render_device,
+    ComApartment, Keepalive, ProAudioThread, RunningStream, WATCHDOG_MS,
 };
 use driftless_core::pcm::{compute_rms_peak_dbfs, downmix_to_stereo_f32_into};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use wasapi::{
-    AudioClient, DeviceEnumerator, DeviceEventCallbacks, Direction, Role, SampleType, WasapiError,
-    WaveFormat,
-};
+use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, WasapiError, WaveFormat};
 use windows::Win32::Foundation::ERROR_NOT_FOUND;
 use windows::Win32::Media::Audio::{
     IAudioCaptureClient, AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
@@ -123,14 +120,10 @@ impl<F: FnMut(&[f32], CaptureChunkMeta)> CaptureWorker<F> {
         let enumerator = DeviceEnumerator::new()?;
         let changes = Arc::new(AtomicU32::new(0));
         let _registration = if self.config.device_id.is_none() {
-            let count = Arc::clone(&changes);
-            let mut callbacks = DeviceEventCallbacks::new();
-            callbacks.set_default_device_callback(move |direction, role, _| {
-                if direction == Direction::Render && role == Role::Console {
-                    count.fetch_add(1, Ordering::Release);
-                }
-            });
-            Some(enumerator.register_notification_callback(callbacks)?)
+            Some(watch_default_render_device(
+                &enumerator,
+                Arc::clone(&changes),
+            )?)
         } else {
             None
         };

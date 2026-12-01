@@ -5,8 +5,8 @@ use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use wasapi::{
-    AudioClient, Device, DeviceEnumerator, DeviceEventCallbacks, Direction, Role, SampleType,
-    StreamMode, TimingMode, WasapiError, WaveFormat,
+    AudioClient, Device, DeviceEnumerator, DeviceEventCallbacks, DeviceEventRegistration,
+    Direction, Role, SampleType, StreamMode, TimingMode, WasapiError, WaveFormat,
 };
 use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
@@ -70,9 +70,22 @@ pub(crate) fn selected_device(
         None => enumerator.get_default_device(Direction::Render)?,
     };
     if device.get_direction() != Direction::Render {
-        return Err("WASAPI loopback requires a render endpoint".into());
+        return Err("WASAPI requires a render endpoint".into());
     }
     Ok(device)
+}
+
+pub(crate) fn watch_default_render_device(
+    enumerator: &DeviceEnumerator,
+    changes: Arc<AtomicU32>,
+) -> Result<DeviceEventRegistration> {
+    let mut callbacks = DeviceEventCallbacks::new();
+    callbacks.set_default_device_callback(move |direction, role, _| {
+        if direction == Direction::Render && role == Role::Console {
+            changes.fetch_add(1, Ordering::Release);
+        }
+    });
+    Ok(enumerator.register_notification_callback(callbacks)?)
 }
 
 fn period_ms(frames: u32, rate: u32) -> f64 {
@@ -149,7 +162,7 @@ fn describe_shrink_error(error: &WasapiError) -> String {
     error.to_string()
 }
 
-fn silent_render(render: &IAudioRenderClient, frames: u32) -> Result<()> {
+pub(crate) fn silent_render(render: &IAudioRenderClient, frames: u32) -> Result<()> {
     if frames != 0 {
         // ReleaseBuffer's SILENT flag lets the engine ignore the buffer contents.
         unsafe {

@@ -16,13 +16,17 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.ResultReceiver
 import android.util.Log
 import org.json.JSONException
 import org.json.JSONObject
@@ -31,10 +35,14 @@ class DriftlessAudioService : Service() {
     private enum class Mode(val title: String) {
         Idle(""),
         Probe("Driftless UDP 探测"),
-        Receiver("Driftless 音频接收")
+        Receiver("Driftless 音频接收"),
+        Capture("正在共享平板声音")
     }
 
     private var mode = Mode.Idle
+    private var capture: PlaybackCapture? = null
+    private var projection: Pair<MediaProjection, MediaProjection.Callback>? = null
+    private var captureStartReply: ResultReceiver? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -126,6 +134,12 @@ class DriftlessAudioService : Service() {
         when (intent?.action) {
             ACTION_START_PROBE -> startMode(Mode.Probe, intent)
             ACTION_START_RECEIVER -> startMode(Mode.Receiver, intent)
+            ACTION_START_CAPTURE -> startCapture(intent)
+            ACTION_STOP_CAPTURE -> {
+                if (mode == Mode.Capture) shutdown()
+                else if (mode == Mode.Idle) stopSelf(startId)
+                intent.parcelable<ResultReceiver>(EXTRA_CAPTURE_REPLY)?.send(0, null)
+            }
             ACTION_STOP -> shutdown()
             else -> stopSelf(startId)
         }
@@ -142,7 +156,7 @@ class DriftlessAudioService : Service() {
         )
         if (mode == Mode.Idle) acquireLocks()
         try {
-            stopReceiver()
+            stopMode()
             when (nextMode) {
                 Mode.Probe -> NativeBridge.nativeStartUdpProbe(port)
                 Mode.Receiver -> NativeBridge.nativeStartAudioReceiver(
@@ -151,7 +165,7 @@ class DriftlessAudioService : Service() {
                     intent.getBooleanExtra(EXTRA_TRY_EXCLUSIVE, false),
                     intent.getBooleanExtra(EXTRA_ADAPTIVE_JITTER, true)
                 )
-                Mode.Idle -> return
+                Mode.Idle, Mode.Capture -> return
             }
             mode = nextMode
             if (mode == Mode.Receiver) {
@@ -165,13 +179,90 @@ class DriftlessAudioService : Service() {
         }
     }
 
+    private fun startCapture(intent: Intent) {
+        val reply = intent.parcelable<ResultReceiver>(EXTRA_CAPTURE_REPLY)
+        val consent = intent.parcelable<Intent>(EXTRA_PROJECTION_DATA)
+        if (mode == Mode.Capture) {
+            reply?.captureError("CAPTURE_BUSY", "平板声音捕获已在运行")
+            return
+        }
+        if (consent == null) {
+            reply?.captureError("PROJECTION_DENIED", "需要允许屏幕录制才能共享平板声音")
+            if (mode == Mode.Idle) stopSelf()
+            return
+        }
+        try {
+            startForeground(
+                NOTIFICATION_ID,
+                notification(Mode.Capture, "正在捕获设备播放的音频"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+            val wasIdle = mode == Mode.Idle
+            stopMode()
+            mode = Mode.Capture
+            if (wasIdle) acquireLocks()
+            captureStartReply = reply
+            val mediaProjection = checkNotNull(
+                getSystemService(MediaProjectionManager::class.java)
+                    .getMediaProjection(intent.getIntExtra(EXTRA_PROJECTION_RESULT, 0), consent)
+            )
+            val callback = object : MediaProjection.Callback() {
+                override fun onStop() {
+                    if (projection?.first === mediaProjection) {
+                        endCapture("屏幕录制授权已结束，已停止共享平板声音")
+                    }
+                }
+            }
+            projection = mediaProjection to callback
+            mediaProjection.registerCallback(callback, handler)
+            val rate = getSystemService(AudioManager::class.java)
+                .getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+                ?.toIntOrNull()?.takeIf { it > 0 }
+            val input = PlaybackCapture(mediaProjection, rate, handler,
+                onReady = { running, sampleRate ->
+                    if (capture === running) {
+                        captureStartReply?.send(sampleRate, null)
+                        captureStartReply = null
+                    }
+                },
+                onError = { failed ->
+                    if (capture === failed) endCapture("无法继续捕获平板声音，已停止共享")
+                })
+            capture = input
+            input.start()
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Could not start playback capture", error)
+            captureStartReply = null
+            reply?.captureError("CAPTURE_START_FAILED", "无法开始捕获平板声音，请重试")
+            if (mode == Mode.Capture || mode == Mode.Idle) shutdown()
+        }
+    }
+
+    private fun endCapture(notice: String) {
+        captureStartReply?.captureError("CAPTURE_START_FAILED", notice)
+        captureStartReply = null
+        shutdown(captureNotice = notice)
+    }
+
+    private fun releaseCapture() {
+        captureStartReply?.captureError("CAPTURE_CANCELLED", "已取消共享平板声音")
+        captureStartReply = null
+        capture?.stop()
+        capture = null
+        projection?.let { (mediaProjection, callback) ->
+            mediaProjection.unregisterCallback(callback)
+            mediaProjection.stop()
+        }
+        projection = null
+    }
+
     override fun onDestroy() {
         unregisterReceiver(screenReceiver)
         audioDeviceCallback?.let {
             getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(it)
         }
         audioDeviceCallback = null
-        stopReceiver()
+        stopMode()
         releaseLocks()
         super.onDestroy()
     }
@@ -222,15 +313,16 @@ class DriftlessAudioService : Service() {
         }
     }
 
-    private fun shutdown(skipNativeStop: Boolean = false) {
-        stopReceiver(skipNativeStop)
+    private fun shutdown(skipNativeStop: Boolean = false, captureNotice: String? = null) {
+        stopMode(skipNativeStop, captureNotice)
         releaseLocks()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun stopReceiver(skipNativeStop: Boolean = false) {
+    private fun stopMode(skipNativeStop: Boolean = false, captureNotice: String? = null) {
         val wasRunning = mode != Mode.Idle
+        if (mode == Mode.Capture) releaseCapture()
         mode = Mode.Idle
         handler.removeCallbacks(notificationTick)
         notificationCopy = null
@@ -245,7 +337,8 @@ class DriftlessAudioService : Service() {
         audioFocusRequest = null
         if (!wasRunning || skipNativeStop) return
         try {
-            NativeBridge.nativeStopEngine()
+            if (captureNotice == null) NativeBridge.nativeStopEngine()
+            else NativeBridge.nativeStopWithNotice(captureNotice)
         } catch (error: IllegalStateException) {
             Log.e(TAG, "Could not stop the Driftless engine", error)
         }
@@ -257,6 +350,11 @@ class DriftlessAudioService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stopLabel = when (mode) {
+            Mode.Receiver -> "停止接收"
+            Mode.Capture -> "停止共享"
+            else -> "停止探测"
+        }
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_driftless)
             .setContentTitle(mode.title)
@@ -264,7 +362,7 @@ class DriftlessAudioService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(null, if (mode == Mode.Receiver) "停止接收" else "停止探测", stop).build())
+            .addAction(Notification.Action.Builder(null, stopLabel, stop).build())
             .build()
     }
 
@@ -344,6 +442,13 @@ class DriftlessAudioService : Service() {
         const val ACTION_START_PROBE = "com.driftless.app.action.START_PROBE"
         const val ACTION_START_RECEIVER = "com.driftless.app.action.START_RECEIVER"
         const val ACTION_STOP = "com.driftless.app.action.STOP"
+        const val ACTION_START_CAPTURE = "com.driftless.app.action.START_CAPTURE"
+        const val ACTION_STOP_CAPTURE = "com.driftless.app.action.STOP_CAPTURE"
+        const val EXTRA_PROJECTION_RESULT = "projectionResult"
+        const val EXTRA_PROJECTION_DATA = "projectionData"
+        const val EXTRA_CAPTURE_REPLY = "captureReply"
+        const val CAPTURE_ERROR_CODE = "captureErrorCode"
+        const val CAPTURE_ERROR_MESSAGE = "captureErrorMessage"
         const val EXTRA_PORT = "port"
         const val EXTRA_TARGET_BUFFER_MS = "target_buffer_ms"
         const val EXTRA_TRY_EXCLUSIVE = "try_exclusive"
@@ -356,3 +461,16 @@ class DriftlessAudioService : Service() {
         private const val NOTIFICATION_INTERVAL_MS = 1500L
     }
 }
+
+private inline fun <reified T : android.os.Parcelable> Intent.parcelable(key: String): T? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        getParcelableExtra(key, T::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        getParcelableExtra(key)
+    }
+
+private fun ResultReceiver.captureError(code: String, message: String) = send(0, Bundle().apply {
+    putString(DriftlessAudioService.CAPTURE_ERROR_CODE, code)
+    putString(DriftlessAudioService.CAPTURE_ERROR_MESSAGE, message)
+})

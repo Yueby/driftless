@@ -44,6 +44,11 @@ mod capture;
 pub use capture::WinCaptureStream;
 
 #[cfg(target_os = "windows")]
+mod playback;
+#[cfg(target_os = "windows")]
+pub use playback::{WinPlaybackInfo, WinPlaybackMetrics, WinPlaybackStream};
+
+#[cfg(target_os = "windows")]
 mod autostart;
 #[cfg(target_os = "windows")]
 pub use autostart::{is_launch_at_startup_enabled, set_launch_at_startup};

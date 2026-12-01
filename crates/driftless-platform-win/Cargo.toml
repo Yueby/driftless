@@ -9,6 +9,7 @@ driftless-core.workspace = true
 serde.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
+rtrb.workspace = true
 wasapi.workspace = true
 windows = { workspace = true, features = [
     "Win32_Media_Audio",

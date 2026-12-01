@@ -48,6 +48,7 @@ pub fn is_sender_connect_failure(error: &io::Error) -> bool {
 #[derive(Clone, Debug)]
 pub enum SenderCaptureMode {
     ProcessLoopback,
+    AndroidPlayback,
     EndpointLoopback {
         device_id: Option<String>,
         shrink_period: bool,
@@ -62,6 +63,7 @@ impl SenderCaptureMode {
     fn name(&self) -> &'static str {
         match self {
             Self::ProcessLoopback => "ProcessLoopback",
+            Self::AndroidPlayback => "AndroidPlayback",
             Self::EndpointLoopback { .. } => "EndpointLoopback",
             Self::TestTone { .. } => "TestTone",
         }
@@ -308,6 +310,8 @@ impl Packetizer {
 
 enum Capture {
     Tone(Worker),
+    #[cfg(target_os = "android")]
+    Android(Worker),
     #[cfg(target_os = "windows")]
     Windows(driftless_platform_win::WinCaptureStream),
 }
@@ -316,6 +320,8 @@ impl Capture {
     fn stop(self) -> io::Result<()> {
         match self {
             Self::Tone(worker) => worker.stop(),
+            #[cfg(target_os = "android")]
+            Self::Android(worker) => worker.stop(),
             #[cfg(target_os = "windows")]
             Self::Windows(stream) => stream
                 .stop()
@@ -381,6 +387,17 @@ fn start_capture(
             })?;
             Ok((Capture::Tone(tone), sample_rate, 1))
         }
+        SenderCaptureMode::AndroidPlayback => {
+            #[cfg(target_os = "android")]
+            {
+                start_android_capture(media_transport, packetizer)
+            }
+            #[cfg(not(target_os = "android"))]
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "播放音频捕获仅支持 Android",
+            ))
+        }
         #[cfg(target_os = "windows")]
         mode => {
             use driftless_platform_win::{WinCaptureConfig, WinCaptureMode, WinCaptureStream};
@@ -392,7 +409,9 @@ fn start_capture(
                     device_id,
                     shrink_period,
                 } => (WinCaptureMode::EndpointLoopback, device_id, shrink_period),
-                SenderCaptureMode::TestTone { .. } => unreachable!(),
+                SenderCaptureMode::TestTone { .. } | SenderCaptureMode::AndroidPlayback => {
+                    unreachable!()
+                }
             };
             let stream = WinCaptureStream::start(
                 WinCaptureConfig {
@@ -428,11 +447,77 @@ fn start_capture(
     }
 }
 
+#[cfg(target_os = "android")]
+fn start_android_capture(
+    media_transport: MediaTransport,
+    mut packetizer: Packetizer,
+) -> io::Result<(Capture, u32, u16)> {
+    use driftless_core::pcm::sanitize_and_limit_f32;
+    use driftless_platform_android::AndroidCapture;
+
+    let mut input =
+        AndroidCapture::attach().ok_or_else(|| io::Error::other("请先启动平板声音捕获"))?;
+    let rate = input.rate();
+    let batches_per_second = match media_transport {
+        MediaTransport::Udp => 100,
+        MediaTransport::TcpFramed => 400,
+    };
+    let mut scratch = vec![0.0; rate.div_ceil(batches_per_second) as usize * 2];
+    let fade_frames = (rate / 100).max(1) as usize;
+    let worker = Worker::spawn("android-playback-capture", move |stop| {
+        let duration = |frames| Duration::from_secs_f64(frames as f64 / f64::from(rate));
+        let mut fade = 0;
+        let mut next_frame_at = None;
+        let mut discontinuity = false;
+        while !stopped(stop) {
+            let (frames, queued, overrun) = input.read(&mut scratch);
+            if overrun {
+                packetizer.shared.overruns.fetch_add(1, Ordering::Relaxed);
+                discontinuity = true;
+                fade = 0;
+            }
+            if frames == 0 {
+                thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+            let samples = &mut scratch[..frames * 2];
+            sanitize_and_limit_f32(samples);
+            for frame in samples.chunks_exact_mut(2).take(fade_frames - fade) {
+                let gain = fade as f32 / fade_frames as f32;
+                frame[0] *= gain;
+                frame[1] *= gain;
+                fade += 1;
+            }
+            let observed = Instant::now()
+                .checked_sub(duration(queued))
+                .unwrap_or(packetizer.origin);
+            let first = next_frame_at.map_or(observed, |next| observed.max(next));
+            next_frame_at = Some(first + duration(frames));
+            packetizer.capture(
+                samples,
+                (rate, 1),
+                frames,
+                (false, discontinuity),
+                compute_rms_peak_dbfs(samples),
+                Some(first),
+            );
+            discontinuity = false;
+        }
+    })?;
+    Ok((Capture::Android(worker), rate, 1))
+}
+
 pub(super) fn start(
     config: SenderConfig,
     status: Arc<RwLock<Status>>,
     trust: Arc<Mutex<TrustStore>>,
 ) -> io::Result<(Worker, mpsc::Receiver<io::Result<()>>)> {
+    if matches!(config.capture_mode, SenderCaptureMode::AndroidPlayback) && !config.encrypted {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "平板声音共享需要加密连接",
+        ));
+    }
     let (ready, waiting) = mpsc::sync_channel(1);
     // Let trust revocation use the same stop flag as an explicit engine stop.
     let (stop_tx, stop_rx) = mpsc::sync_channel(1);

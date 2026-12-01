@@ -560,6 +560,7 @@ name = "driftless-platform-win"
 version = "0.1.0"
 dependencies = [
  "driftless-core",
+ "rtrb",
  "serde",
  "wasapi",
  "windows",

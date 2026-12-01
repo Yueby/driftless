@@ -10,6 +10,7 @@ import '../rust/api.dart';
 import 'format.dart';
 import 'glyphs.dart';
 import 'latency_breakdown_card.dart';
+import 'reverse_transfer_card.dart';
 import 'widgets.dart';
 
 /// Technical diagnostics page using Driftless's shared MetricTile / KeyValueRow
@@ -18,6 +19,7 @@ import 'widgets.dart';
 /// 2) 引擎与网络
 /// 3) 音频硬件探测
 /// 4) UDP 抖动探针
+/// 5) 实验功能：反向传输
 class DiagnosticsView extends StatelessWidget {
   const DiagnosticsView({
     super.key,
@@ -36,6 +38,21 @@ class DiagnosticsView extends StatelessWidget {
     required this.onStartUdpProbe,
     required this.onStopUdpProbe,
     required this.onExportLatencyTrace,
+    this.isAndroid,
+    this.receiverPortController,
+    this.discoveredReceivers = const [],
+    this.reverseBusy = false,
+    this.reverseBusyStarting = false,
+    this.cancellingPair = false,
+    this.activeReverseTargetPubkey,
+    this.reverseSource,
+    this.onReverseSourceChanged,
+    this.onReceiverPortChanged,
+    this.onToggleReverseReceiver,
+    this.onStartReverseSender,
+    this.onStopReverseSender,
+    this.onRefreshReverseDiscovery,
+    this.onEnsureReverseDiscovery,
   });
 
   final FfiEngineSnapshot snapshot;
@@ -53,6 +70,25 @@ class DiagnosticsView extends StatelessWidget {
   final VoidCallback onStartUdpProbe;
   final VoidCallback onStopUdpProbe;
   final Future<String> Function() onExportLatencyTrace;
+  final bool? isAndroid;
+  final TextEditingController? receiverPortController;
+  final List<FfiDiscoveredReceiver> discoveredReceivers;
+  final bool reverseBusy;
+  final bool reverseBusyStarting;
+  final bool cancellingPair;
+  final String? activeReverseTargetPubkey;
+  final ReverseAudioSource? reverseSource;
+  final ValueChanged<ReverseAudioSource>? onReverseSourceChanged;
+  final ValueChanged<String>? onReceiverPortChanged;
+  final VoidCallback? onToggleReverseReceiver;
+  final void Function(
+    FfiDiscoveredReceiver receiver,
+    ReverseAudioSource source,
+  )?
+  onStartReverseSender;
+  final VoidCallback? onStopReverseSender;
+  final VoidCallback? onRefreshReverseDiscovery;
+  final VoidCallback? onEnsureReverseDiscovery;
 
   String? get _formattedProbeOutput {
     if (audioProbeError case final err?) return err;
@@ -478,6 +514,27 @@ class DiagnosticsView extends StatelessWidget {
           ),
         );
 
+        // 5. Experimental Reverse Transfer (Tablet → PC)
+        final reverseTransferCard = ReverseTransferCard(
+          isAndroid: isAndroid ?? snapshot.platform.toLowerCase() == 'android',
+          snapshot: snapshot,
+          localIps: localIps,
+          receiverPortController: receiverPortController,
+          discoveredReceivers: discoveredReceivers,
+          busy: reverseBusy,
+          busyStarting: reverseBusyStarting,
+          cancellingPair: cancellingPair,
+          activeTargetPubkey: activeReverseTargetPubkey,
+          selectedSource: reverseSource,
+          onSourceChanged: onReverseSourceChanged,
+          onReceiverPortChanged: onReceiverPortChanged,
+          onToggleReceiver: onToggleReverseReceiver,
+          onStartSender: onStartReverseSender,
+          onStopSender: onStopReverseSender,
+          onRefreshDiscovery: onRefreshReverseDiscovery,
+          onEnsureDiscovery: onEnsureReverseDiscovery,
+        );
+
         final trailingErrors = <Widget>[
           if (snapshot.lastError case final err? when err.isNotEmpty)
             InlineErrorCard(message: err),
@@ -493,6 +550,7 @@ class DiagnosticsView extends StatelessWidget {
             hardwareProbeCard,
             udpProbeCard,
             if (udpMessage case final msg?) InlineErrorCard(message: msg),
+            reverseTransferCard,
             ...trailingErrors,
           ],
         );

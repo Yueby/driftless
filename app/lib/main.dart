@@ -8,6 +8,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import 'src/bridge.dart';
+import 'src/platform/playback_capture.dart';
 import 'src/rust/api.dart';
 import 'src/settings_store.dart';
 import 'src/update/platform_actions.dart';
@@ -21,6 +22,7 @@ import 'src/ui/diagnostics_view.dart';
 import 'src/ui/format.dart';
 import 'src/ui/glyphs.dart';
 import 'src/ui/l10n.dart';
+import 'src/ui/reverse_transfer_card.dart';
 import 'src/ui/settings_view.dart';
 import 'src/ui/update_dialog.dart';
 import 'src/ui/widgets.dart';
@@ -341,6 +343,32 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   bool _audioProbeBusy = false;
   String? _audioProbeError;
   String? _udpMessage;
+  bool _androidDiscoveryStarted = false;
+  String? _reverseSenderTargetPubkey;
+  ReverseAudioSource _reverseSource = ReverseAudioSource.androidPlayback;
+  bool _reverseStopRequested = false;
+  late final ReverseSenderController _reverseSender = ReverseSenderController(
+    startPlaybackCapture: startPlaybackCapture,
+    stopPlaybackCapture: stopPlaybackCapture,
+    startAudioSender:
+        ({
+          required targetHost,
+          required port,
+          required captureMode,
+          required sampleFormat,
+          expectedPeerPubkeyB64,
+          required redundancyMode,
+        }) => startAudioSender(
+          targetHost: targetHost,
+          port: port,
+          captureMode: captureMode,
+          sampleFormat: sampleFormat,
+          expectedPeerPubkeyB64: expectedPeerPubkeyB64,
+          redundancyMode: redundancyMode,
+        ),
+    stopEngine: stopEngine,
+    onBanner: (message, {required level}) => _showBanner(message, level: level),
+  );
 
   bool get _isReceiverRunning =>
       _snapshot.state == 'ReceivingWaiting' ||
@@ -483,7 +511,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   }
 
   bool _refreshDiscoveredReceivers({bool notify = true}) {
-    if (_isAndroid) return false;
+    if (_isAndroid && !_androidDiscoveryStarted) return false;
     try {
       final receivers = listDiscoveredReceivers();
       for (final receiver in receivers) {
@@ -601,13 +629,11 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   void _onPollTick(Timer _) {
     final next = getSnapshot();
     _pollTicks++;
-    if (_isAndroid) {
-      _syncPairingDialog(next.pendingPair);
-    }
+    _syncPairingDialog(next.pendingPair);
 
     var extraChanged = false;
     final paired = next.lastPairedPeer;
-    if (_isAndroid && paired != null && paired.seq > _lastPairedSeq) {
+    if (paired != null && paired.seq > _lastPairedSeq) {
       _lastPairedSeq = paired.seq;
       extraChanged = _refreshTrustedPeers(notify: false);
       final name = paired.name.isNotEmpty ? paired.name : paired.host;
@@ -616,6 +642,37 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
 
     final nextSenderActive =
         next.state == 'Sending' || next.state == 'Reconnecting';
+    final nextReceiverActive =
+        next.state == 'ReceivingWaiting' || next.state == 'ReceivingStreaming';
+    final wasAndroidSender =
+        _isAndroid &&
+        (_lastObservedState == 'Sending' ||
+            _lastObservedState == 'Reconnecting');
+    if (_reverseSenderTargetPubkey != null &&
+        !nextSenderActive &&
+        !_streamBusy &&
+        next.awaitingPairConfirmation == null) {
+      _reverseSenderTargetPubkey = null;
+      extraChanged = true;
+    }
+    if (wasAndroidSender &&
+        !nextSenderActive &&
+        !_streamBusy &&
+        !_cancellingPair &&
+        next.awaitingPairConfirmation == null) {
+      if (_reverseStopRequested) {
+        _reverseStopRequested = false;
+      } else {
+        unawaited(
+          _reverseSender.handleUnexpectedStop(
+            lastError: next.lastError,
+            previousCaptureMode: _snapshot.captureMode,
+          ),
+        );
+      }
+    } else if (!nextSenderActive && !_streamBusy && !_cancellingPair) {
+      _reverseStopRequested = false;
+    }
     if (_activeUsbSerial != null &&
         (!nextSenderActive || next.transportMode == 'udp')) {
       final target = _lastTarget;
@@ -679,7 +736,8 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       if (_refreshTrustedPeers(notify: false)) {
         extraChanged = true;
       }
-      if (!_isAndroid && _refreshDiscoveredReceivers(notify: false)) {
+      if ((!_isAndroid || _androidDiscoveryStarted) &&
+          _refreshDiscoveredReceivers(notify: false)) {
         extraChanged = true;
       }
     }
@@ -690,8 +748,9 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         extraChanged = true;
       }
       if (_settings.autoConnectTrusted &&
-          next.state != 'Sending' &&
-          next.state != 'Reconnecting' &&
+          !nextSenderActive &&
+          !nextReceiverActive &&
+          next.state != 'UdpProbeReceiving' &&
           !_streamBusy &&
           !_cancellingPair &&
           next.awaitingPairConfirmation == null) {
@@ -723,6 +782,17 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       }
     }
 
+    // 1 Hz Android discovery refresh while Diagnostics reverse card is visible
+    if (_isAndroid &&
+        _androidDiscoveryStarted &&
+        _tabIndex == 1 &&
+        _settingsSubPage == SettingsSubPage.diagnostics &&
+        _pollTicks % 20 == 0) {
+      if (_refreshDiscoveredReceivers(notify: false)) {
+        extraChanged = true;
+      }
+    }
+
     // 0.5 Hz Windows USB device scan
     if (!_isAndroid && _pollTicks % 40 == 0) {
       if (_refreshUsbDevices(notify: false)) {
@@ -741,8 +811,6 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       extraChanged = true;
     }
 
-    final nextReceiverActive =
-        next.state == 'ReceivingWaiting' || next.state == 'ReceivingStreaming';
     if (nextReceiverActive &&
         next.adaptiveJitterEnabled != _snapshot.adaptiveJitterEnabled) {
       _settings.adaptiveJitter = next.adaptiveJitterEnabled;
@@ -1130,7 +1198,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         _persistSettings();
       }
       _refreshTrustedPeers();
-      if (!_isAndroid) {
+      if (!_isAndroid || _androidDiscoveryStarted) {
         _refreshDiscoveredReceivers();
       }
       if (removed) {
@@ -1296,6 +1364,23 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       await _refreshDiscovery(refreshNetwork: true);
       return;
     }
+    if (_isAndroid &&
+        _tabIndex == 1 &&
+        _settingsSubPage == SettingsSubPage.diagnostics) {
+      _ensureAndroidDiscoveryStarted(notify: false);
+      try {
+        refreshDiscovery();
+      } catch (_) {}
+      await Future.wait<void>([
+        _loadNetworkDetails(),
+        Future<void>.delayed(const Duration(milliseconds: 600)),
+      ]);
+      if (!mounted) return;
+      _refreshTrustedPeers();
+      _refreshDiscoveredReceivers();
+      if (_networkError == null) _showBanner('已刷新网络与附近电脑');
+      return;
+    }
     await Future.wait<void>([
       _loadNetworkDetails(),
       if (!_isAndroid) _loadRenderEndpoints(),
@@ -1373,6 +1458,131 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     }
   }
 
+  // --- Experimental Reverse Transfer Actions (Tablet → PC) ---
+
+  void _ensureAndroidDiscoveryStarted({bool notify = true}) {
+    if (!_isAndroid || _androidDiscoveryStarted) return;
+    _androidDiscoveryStarted = true;
+    try {
+      startDiscovery();
+    } catch (_) {
+      _androidDiscoveryStarted = false;
+      return;
+    }
+    _refreshDiscoveredReceivers(notify: notify);
+  }
+
+  Future<void> _refreshReverseDiscovery() async {
+    if (!_isAndroid) {
+      await _loadNetworkDetails();
+      return;
+    }
+    _ensureAndroidDiscoveryStarted(notify: false);
+    try {
+      refreshDiscovery();
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      if (!mounted) return;
+      _refreshDiscoveredReceivers();
+      _refreshTrustedPeers();
+      _showBanner('已刷新附近电脑');
+    } catch (error) {
+      _showBanner('刷新附近电脑失败：$error', level: BannerLevel.error);
+    }
+  }
+
+  Future<void> _toggleReverseReceiver() => _runStreamOp(() async {
+    if (_isReceiverRunning) {
+      try {
+        await stopEngine();
+      } catch (error) {
+        _showBanner('停止接收失败：$error', level: BannerLevel.error);
+      }
+      return;
+    }
+    if (_isSenderRunning || _snapshot.awaitingPairConfirmation != null) {
+      _showBanner('请先停止推流', level: BannerLevel.warning);
+      return;
+    }
+    final port = int.tryParse(_settings.receiverPort.text.trim());
+    if (port == null || port < 1 || port > 65535) {
+      _showBanner('请输入 1–65535 之间的有效端口。', level: BannerLevel.warning);
+      return;
+    }
+    _persistSettings();
+    try {
+      startAudioReceiver(
+        port: port,
+        targetBufferMs: _settings.targetBufferMs,
+        tryExclusive: false,
+        adaptiveJitter: _settings.adaptiveJitter,
+      );
+    } catch (error) {
+      _showBanner('开启接收失败：$error', level: BannerLevel.error);
+    }
+  });
+
+  Future<void> _startReverseSender(
+    FfiDiscoveredReceiver receiver,
+    ReverseAudioSource source,
+  ) => _runStreamOp(() async {
+    if (_isReceiverRunning) {
+      _showBanner('请先在仪表盘停止接收', level: BannerLevel.warning);
+      return;
+    }
+    final switching = _isSenderRunning;
+    _cancelledSenderStart = false;
+    _reverseStopRequested = false;
+    _reverseSenderTargetPubkey = receiver.pubkeyB64;
+    final ok = await _reverseSender.start(
+      receiver: receiver,
+      source: source,
+      switching: switching,
+      isCancelled: () => !mounted || _cancelledSenderStart,
+    );
+    if (!mounted || _cancelledSenderStart) return;
+    if (ok) {
+      _refreshTrustedPeers();
+      _refreshDiscoveredReceivers();
+    } else {
+      setState(() => _reverseSenderTargetPubkey = null);
+    }
+  }, starting: true);
+
+  Future<void> _stopReverseSender() async {
+    if (_cancellingPair) return;
+    if (_snapshot.awaitingPairConfirmation != null) {
+      setState(() => _cancellingPair = true);
+      _cancelledSenderStart = true;
+      _reverseStopRequested = true;
+      _syncLoadingBar();
+      try {
+        await _reverseSender.stop(
+          cancellingPair: true,
+          snapshotCaptureMode: _snapshot.captureMode,
+        );
+      } finally {
+        if (mounted) {
+          setState(() {
+            _snapshotNotifier.value = getSnapshot();
+            _reverseSenderTargetPubkey = null;
+            _cancellingPair = false;
+          });
+          _syncLoadingBar();
+        }
+      }
+      return;
+    }
+    if (_streamBusy) return;
+    await _runStreamOp(() async {
+      _reverseStopRequested = true;
+      _reverseSenderTargetPubkey = null;
+      await _reverseSender.stop(
+        cancellingPair: false,
+        snapshotCaptureMode: _snapshot.captureMode,
+      );
+    });
+  }
+
   // --- Navigation Helpers ---
 
   void _selectTab(int index) {
@@ -1393,6 +1603,9 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   }
 
   void _openSettings({SettingsSubPage? subPage}) {
+    if (subPage == SettingsSubPage.diagnostics) {
+      _ensureAndroidDiscoveryStarted(notify: false);
+    }
     setState(() {
       _tabIndex = 1;
       _settingsSubPage = subPage;
@@ -1479,6 +1692,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         listenable: _snapshotNotifier,
         builder: (context, _) => DiagnosticsView(
           key: const ValueKey('sub_diagnostics'),
+          isAndroid: _isAndroid,
           snapshot: _snapshot,
           instanceId: _instanceId,
           localIps: _localIps,
@@ -1488,6 +1702,15 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           audioProbeError: _audioProbeError,
           udpPortController: _udpPort,
           udpMessage: _udpMessage,
+          receiverPortController: _settings.receiverPort,
+          discoveredReceivers: _discoveredReceivers,
+          reverseBusy: _streamBusy,
+          reverseBusyStarting: _busyStarting,
+          cancellingPair: _cancellingPair,
+          activeReverseTargetPubkey: _reverseSenderTargetPubkey,
+          reverseSource: _reverseSource,
+          onReverseSourceChanged: (source) =>
+              setState(() => _reverseSource = source),
           onRefreshNetwork: _loadNetworkDetails,
           onProbeTryExclusiveChanged: (v) =>
               setState(() => _probeTryExclusive = v),
@@ -1495,6 +1718,14 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           onStartUdpProbe: _startUdpProbe,
           onStopUdpProbe: _stopUdpProbe,
           onExportLatencyTrace: exportLatencyTrace,
+          onReceiverPortChanged: _onReceiverPortChanged,
+          onToggleReverseReceiver: _toggleReverseReceiver,
+          onStartReverseSender: _startReverseSender,
+          onStopReverseSender: _stopReverseSender,
+          onRefreshReverseDiscovery: _refreshReverseDiscovery,
+          onEnsureReverseDiscovery: _isAndroid
+              ? _ensureAndroidDiscoveryStarted
+              : null,
         ),
       );
     } else {
@@ -1670,7 +1901,11 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           size: TonalButtonSize.bar,
           child: ElasticPress(
             child: IconButton(
-              tooltip: _isAndroid ? '刷新本机 IP' : '刷新网络与设备',
+              tooltip: _isAndroid
+                  ? (_settingsSubPage == SettingsSubPage.diagnostics
+                        ? '刷新网络与附近电脑'
+                        : '刷新本机 IP')
+                  : '刷新网络与设备',
               onPressed: _refreshAppBar,
               icon: const GlyphIcon(
                 DriftlessGlyphs.refresh,

@@ -763,6 +763,7 @@ void main() {
           diagCard('引擎与网络'),
           diagCard('音频硬件探测'),
           diagCard('UDP 抖动探针'),
+          diagCard('实验功能：反向传输'),
         ];
         for (var i = 1; i < cards.length; i++) {
           expect(cards[i].left, closeTo(cards[0].left, 0.5));
@@ -924,6 +925,7 @@ void main() {
             true,
             true,
             DiagnosticsView(
+              isAndroid: false,
               snapshot: _snapshot(),
               instanceId: BigInt.one,
               localIps: const ['192.168.31.10'],
@@ -933,12 +935,14 @@ void main() {
               audioProbeError: null,
               udpPortController: udpPort,
               udpMessage: null,
+              receiverPortController: portCtrl,
               onRefreshNetwork: () {},
               onProbeTryExclusiveChanged: (_) {},
               onRunAudioProbe: () {},
               onStartUdpProbe: () {},
               onStopUdpProbe: () {},
               onExportLatencyTrace: () async => '',
+              onToggleReverseReceiver: () {},
             ),
           ),
           (

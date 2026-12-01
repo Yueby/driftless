@@ -11,6 +11,10 @@ mod usb;
 
 pub use discovery::DiscoveredReceiver;
 pub use driftless_core::protocol::{MediaTransport, SampleFormat};
+#[cfg(target_os = "android")]
+pub use driftless_platform_android::{
+    push_playback_capture, start_playback_capture, stop_playback_capture,
+};
 pub use pairing::{
     AwaitingPairNotice, PairedPeerNotice, PendingPairNotice, PAIR_CONFIRM_TIMEOUT,
     PAIR_REJECT_COOLDOWN,
@@ -1103,6 +1107,7 @@ mod streaming_tests {
                 port: 0,
                 target_buffer_ms: 24.0,
                 try_exclusive: false,
+                output_device_id: None,
                 headless_sink_rate: Some(44_100),
                 adaptive_jitter: false,
                 allow_unencrypted: true,
@@ -1903,6 +1908,7 @@ mod streaming_tests {
                 port,
                 target_buffer_ms: 24.0,
                 try_exclusive: false,
+                output_device_id: None,
                 headless_sink_rate: Some(sink_rate),
                 adaptive_jitter,
                 allow_unencrypted: false,
@@ -1911,6 +1917,43 @@ mod streaming_tests {
                 pair_reject_cooldown,
             })
             .unwrap()
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "requires an active WASAPI render endpoint and plays an audible tone"]
+    fn encrypted_udp_test_tone_reaches_wasapi_output() {
+        let receiver = Engine::new(1);
+        let sender = Engine::new(2);
+        let address = receiver
+            .start_audio_receiver(ReceiverConfig {
+                port: 0,
+                target_buffer_ms: 24.0,
+                try_exclusive: false,
+                output_device_id: None,
+                headless_sink_rate: None,
+                adaptive_jitter: false,
+                allow_unencrypted: false,
+                enable_mdns: false,
+                pair_confirm_timeout: PAIR_CONFIRM_TIMEOUT,
+                pair_reject_cooldown: PAIR_REJECT_COOLDOWN,
+            })
+            .unwrap();
+        let output_rate = receiver.snapshot().dst_sample_rate;
+        assert!(output_rate > 0);
+        start_and_confirm(
+            &receiver,
+            &sender,
+            test_tone(address, None, RedundancyMode::Off),
+        )
+        .unwrap();
+        let playing = wait_for(&receiver, |snapshot| {
+            snapshot.packets_received > 50 && snapshot.rms_dbfs > -30.0
+        });
+        assert_eq!(playing.dst_sample_rate, output_rate);
+        assert_encrypted(&sender, &receiver);
+        sender.stop().unwrap();
+        receiver.stop().unwrap();
     }
 
     fn trust_sender(receiver: &Engine, sender: &Engine) {
