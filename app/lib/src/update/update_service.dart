@@ -73,6 +73,22 @@ class ReleaseInfo {
     return assets.where(matches).firstOrNull;
   }
 
+  /// [notes] without Markdown syntax (headings, bullets, bold, the compare link) for plain text.
+  String get plainNotes {
+    final lines = <String>[];
+    for (final raw in notes.split('\n')) {
+      var line = raw.trimRight();
+      if (line.startsWith('**Full changelog**')) continue;
+      if (line.startsWith('#')) {
+        line = line.replaceFirst(RegExp(r'^#+\s*'), '');
+      } else if (line.startsWith('- ')) {
+        line = '• ${line.substring(2)}';
+      }
+      lines.add(line.replaceAll('**', ''));
+    }
+    return lines.join('\n').trim();
+  }
+
   bool isNewerThan(AppVersion current) => version > current;
 
   static ReleaseInfo parse(Map<String, dynamic> json) {

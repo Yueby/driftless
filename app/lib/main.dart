@@ -22,6 +22,7 @@ import 'src/ui/format.dart';
 import 'src/ui/glyphs.dart';
 import 'src/ui/l10n.dart';
 import 'src/ui/settings_view.dart';
+import 'src/ui/update_dialog.dart';
 import 'src/ui/widgets.dart';
 import 'src/ui/window_title_bar.dart';
 import 'src/window/window_controls.dart';
@@ -264,6 +265,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         ? PlatformActions.getUpdateDirectory
         : null,
   );
+  bool _updateDialogShown = false;
 
   // ScaffoldBar notifiers
   final _barNotifier = ValueNotifier<int>(0);
@@ -412,8 +414,9 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     }
   }
 
-  /// One quiet check per launch. Failures stay silent (the About page shows them on demand), and
-  /// local development builds never nag.
+  /// One quiet check per launch. Failures stay silent (the About page shows them on demand),
+  /// local development builds never nag, and an active audio session falls back to a passive
+  /// banner so playback is never interrupted by a modal dialog.
   Future<void> _checkForUpdateOnLaunch() async {
     await _updates.check();
     if (mounted) setState(() {});
@@ -422,10 +425,22 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         _updates.current.preRelease == 'dev') {
       return;
     }
-    _showBanner(
-      '发现新版本 ${_updates.release?.version}，可在 设置 → 关于 中更新',
-      level: BannerLevel.info,
+    if (isAudioSessionActiveForUpdate(_snapshot.state)) {
+      _showBanner(
+        '发现新版本 ${_updates.release?.version}，可在 设置 → 关于 中更新',
+        level: BannerLevel.info,
+      );
+      return;
+    }
+    if (_updateDialogShown) return;
+    _updateDialogShown = true;
+    await showUpdateDialog(
+      context: context,
+      updates: _updates,
+      onInstallStarted: _isAndroid ? () {} : _quitForInstall,
+      closeOnInstallStarted: _isAndroid,
     );
+    if (mounted) setState(() {});
   }
 
   Future<void> _quitForInstall() async {

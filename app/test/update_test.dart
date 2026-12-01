@@ -8,6 +8,19 @@ import 'package:driftless/src/update/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('plainNotes strips Markdown from release notes', () {
+    final release = ReleaseInfo(
+      tag: 'v1.0.0',
+      version: const AppVersion(1, 0, 0),
+      notes:
+          '## Fixes\n- fix a **bug**\n\n## Other\n- tidy\n\n'
+          '**Full changelog**: https://example.com/compare/a...b',
+      pageUrl: '',
+      assets: const [],
+    );
+    expect(release.plainNotes, 'Fixes\n• fix a bug\n\nOther\n• tidy');
+  });
+
   group('AppVersion', () {
     test('parses tags with and without a leading v', () {
       expect(AppVersion.tryParse('v1.2.3').toString(), '1.2.3');

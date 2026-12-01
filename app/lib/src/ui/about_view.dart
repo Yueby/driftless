@@ -120,7 +120,7 @@ class AboutView extends StatelessWidget {
         stage == UpdateStage.checking || stage == UpdateStage.downloading;
     final progress = updates.progress;
     final asset = updates.asset;
-    final notes = release?.notes ?? '';
+    final notes = release?.plainNotes ?? '';
     final hasPackageSize = asset != null && asset.size > 0;
 
     final String? subtitle = switch (stage) {
