@@ -50,9 +50,8 @@ class AppearanceView extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
     final hasDynamic = settings.systemAccentColor != null;
-    final sectionGap = ViewScope.isMobileOf(context)
-        ? AppSpacing.md
-        : AppSpacing.lg;
+    final isMobile = ViewScope.isMobileOf(context);
+    final sectionGap = isMobile ? AppSpacing.md : AppSpacing.lg;
 
     final themeCard = SectionCard(
       info: const Info(label: '主题', glyph: DriftlessGlyphs.brightness),
@@ -60,25 +59,20 @@ class AppearanceView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
+          SettingControlRow(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.lg,
               AppSpacing.xs,
               AppSpacing.lg,
-              AppSpacing.lg,
+              AppSpacing.md,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppSpacing.sm,
-              children: [
-                Text('模式', style: context.listTitleStyle),
-                DriftlessSegmentedControl<ThemeMode>(
-                  segments: _themeModeSegments,
-                  value: settings.themeMode,
-                  onChanged: (mode) =>
-                      onChanged(settings.copyWith(themeMode: mode)),
-                ),
-              ],
+            label: Text('模式', style: context.listTitleStyle),
+            controlWidth: 360,
+            control: DriftlessSegmentedControl<ThemeMode>(
+              segments: _themeModeSegments,
+              value: settings.themeMode,
+              onChanged: (mode) =>
+                  onChanged(settings.copyWith(themeMode: mode)),
             ),
           ),
           const CardRowDivider(),
@@ -154,77 +148,72 @@ class AppearanceView extends StatelessWidget {
             ),
           ),
           const CardRowDivider(),
-          Padding(
+          SettingControlRow(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.lg,
               AppSpacing.md,
               AppSpacing.lg,
               AppSpacing.lg,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppSpacing.sm,
-              children: [
-                Text('色彩风格', style: context.listTitleStyle),
-                DriftlessSegmentedControl<ColorStyle>(
-                  segments: _colorStyleSegments,
-                  value: settings.colorStyle,
-                  onChanged: (style) =>
-                      onChanged(settings.copyWith(colorStyle: style)),
-                ),
-              ],
+            label: Text('色彩风格', style: context.listTitleStyle),
+            controlWidth: 360,
+            control: DriftlessSegmentedControl<ColorStyle>(
+              segments: _colorStyleSegments,
+              value: settings.colorStyle,
+              onChanged: (style) =>
+                  onChanged(settings.copyWith(colorStyle: style)),
             ),
           ),
         ],
       ),
     );
 
-    final glassCard = SectionCard(
-      info: const Info(label: '液态玻璃', glyph: DriftlessGlyphs.sparkle),
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.xs,
-        AppSpacing.lg,
-        AppSpacing.lg,
-      ),
-      child: DriftlessSegmentedControl<String>(
-        segments: _glassSegments,
-        value: _glassKey,
-        onChanged: (key) {
-          final next = switch (key) {
-            'standard' => settings.copyWith(
-              liquidGlass: LiquidGlassQuality.standard,
-            ),
-            'ultra' => settings.copyWith(
-              liquidGlass: LiquidGlassQuality.ultra,
-            ),
-            _ => settings.copyWith(clearLiquidGlass: true),
-          };
-          onChanged(next);
-        },
-      ),
+    final glassControl = DriftlessSegmentedControl<String>(
+      segments: _glassSegments,
+      value: _glassKey,
+      onChanged: (key) {
+        final next = switch (key) {
+          'standard' => settings.copyWith(
+            liquidGlass: LiquidGlassQuality.standard,
+          ),
+          'ultra' => settings.copyWith(
+            liquidGlass: LiquidGlassQuality.ultra,
+          ),
+          _ => settings.copyWith(clearLiquidGlass: true),
+        };
+        onChanged(next);
+      },
     );
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth >= 960) {
-          return AdaptiveCardColumns(
-            gap: constraints.maxWidth >= 1320
-                ? AppSpacing.xl
-                : AppSpacing.lg,
-            flexes: const [3, 2],
-            columns: [
-              [themeCard],
-              [glassCard],
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: sectionGap,
-          children: [themeCard, glassCard],
-        );
-      },
+    final glassCard = SectionCard(
+      info: const Info(label: '液态玻璃', glyph: DriftlessGlyphs.sparkle),
+      child: isMobile
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.xs,
+                AppSpacing.lg,
+                AppSpacing.lg,
+              ),
+              child: glassControl,
+            )
+          : SettingControlRow(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.xs,
+                AppSpacing.lg,
+                AppSpacing.lg,
+              ),
+              label: Text('效果', style: context.listTitleStyle),
+              controlWidth: 360,
+              control: glassControl,
+            ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: sectionGap,
+      children: [themeCard, glassCard],
     );
   }
 }

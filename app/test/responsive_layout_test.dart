@@ -432,7 +432,7 @@ void main() {
   );
 
   testWidgets(
-    'Settings adapts 1 -> 2 -> 3 columns across 390, 900, 1280, 1920, 2560, 3840 and spans wide viewports',
+    'Settings stays a single centered column capped at singleColumnMaxWidth across 390, 900, 1200, 1920, 2560, 3840',
     (tester) async {
       final nameCtrl = TextEditingController();
       final portCtrl = TextEditingController(text: '19480');
@@ -452,7 +452,7 @@ void main() {
           _buildAppShell(
             size: size,
             title: '设置',
-            maxWidth: null,
+            maxWidth: AdaptivePageScrollView.singleColumnMaxWidth,
             barNotifier: barNotifier,
             loadingNotifier: loadingNotifier,
             child: _buildSettings(nameCtrl, portCtrl),
@@ -462,70 +462,68 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
-      Rect cardRect(String label) => tester.getRect(
-        find
-            .ancestor(of: find.text(label), matching: find.byType(SectionCard))
-            .first,
-      );
-
-      // 390: mobile single column
-      await pumpAt(const Size(390, 844));
-      final cards390 = tester
-          .widgetList(find.byType(SectionCard))
-          .toList();
-      expect(cards390, hasLength(6));
-      final rects390 = [
+      List<Rect> allCardRects() => [
         for (var i = 0; i < 6; i++)
           tester.getRect(find.byType(SectionCard).at(i)),
       ];
-      for (var i = 1; i < rects390.length; i++) {
-        expect(rects390[i].left, closeTo(rects390[0].left, 0.5));
-        expect(rects390[i].top, greaterThanOrEqualTo(rects390[i - 1].bottom));
+
+      void expectSingleColumn(List<Rect> rects) {
+        expect(rects, hasLength(6));
+        for (var i = 1; i < rects.length; i++) {
+          expect(rects[i].left, closeTo(rects[0].left, 0.5));
+          expect(rects[i].right, closeTo(rects[0].right, 0.5));
+          expect(rects[i].top, greaterThanOrEqualTo(rects[i - 1].bottom));
+        }
       }
+
+      // 390: mobile single column, fills width minus 16px horizontal padding
+      await pumpAt(const Size(390, 844));
+      final rects390 = allCardRects();
+      expectSingleColumn(rects390);
+      expect(rects390.first.width, closeTo(390 - AppSpacing.lg * 2, 1.0));
+      // On mobile (<680), SettingControlRow stacks control below its label.
+      final captureLabel390 = tester.getRect(find.text('采集音源'));
+      final captureSegment390 = tester.getRect(find.text('系统内录'));
+      expect(captureSegment390.top, greaterThan(captureLabel390.bottom));
 
       // 900: compact desktop single column, no overflow
       await pumpAt(const Size(900, 800));
-      expect(
-        cardRect('音频与传输').top,
-        greaterThanOrEqualTo(cardRect('设备与信任').bottom),
-      );
+      expectSingleColumn(allCardRects());
 
-      // 1280: 2 columns
-      await pumpAt(const Size(1280, 900));
-      final auto1280 = cardRect('连接与自动化');
-      final audio1280 = cardRect('音频与传输');
-      expect(audio1280.top, closeTo(auto1280.top, 0.5));
-      expect(audio1280.left, greaterThan(auto1280.right));
-      expect(audio1280.right, greaterThanOrEqualTo(1280 * 0.85));
+      // 1200, 1920, 2560, 3840: single column capped at 880 px and centered
+      for (final size in const [
+        Size(1200, 900),
+        Size(1920, 1080),
+        Size(2560, 1440),
+        Size(3840, 2160),
+      ]) {
+        await pumpAt(size);
+        final rects = allCardRects();
+        expectSingleColumn(rects);
+        expect(
+          rects.first.width,
+          closeTo(AdaptivePageScrollView.singleColumnMaxWidth, 0.5),
+        );
 
-      // 1920: 3 columns spanning full width (>= 85% of viewport)
-      await pumpAt(const Size(1920, 1080));
-      final auto1920 = cardRect('连接与自动化');
-      final audio1920 = cardRect('音频与传输');
-      final tray1920 = cardRect('桌面与托盘');
-      expect(audio1920.top, closeTo(auto1920.top, 0.5));
-      expect(tray1920.top, closeTo(auto1920.top, 0.5));
-      expect(audio1920.left, greaterThan(auto1920.right));
-      expect(tray1920.left, greaterThan(audio1920.right));
-      expect(tray1920.right, greaterThanOrEqualTo(1920 * 0.85));
+        final scaffoldRect = tester.getRect(find.byType(PrismScaffold));
+        final leftMargin = rects.first.left - scaffoldRect.left;
+        final rightMargin = scaffoldRect.right - rects.first.right;
+        expect(leftMargin, closeTo(rightMargin, 1.5));
 
-      // 2560: 3 columns spanning full width
-      await pumpAt(const Size(2560, 1440));
-      expect(cardRect('桌面与托盘').right, greaterThanOrEqualTo(2560 * 0.85));
-
-      // 3840 (4K): 3 columns spanning full width (>= 85% of viewport)
-      await pumpAt(const Size(3840, 2160));
-      final auto3840 = cardRect('连接与自动化');
-      final audio3840 = cardRect('音频与传输');
-      final tray3840 = cardRect('桌面与托盘');
-      expect(audio3840.left, greaterThan(auto3840.right));
-      expect(tray3840.left, greaterThan(audio3840.right));
-      expect(tray3840.right, greaterThanOrEqualTo(3840 * 0.85));
+        // Inline desktop rows: label on left, bounded control on right.
+        final captureLabel = tester.getRect(find.text('采集音源'));
+        final captureSegment = tester.getRect(find.text('系统内录'));
+        expect(captureSegment.left, greaterThan(captureLabel.right));
+        expect(
+          (captureSegment.center.dy - captureLabel.center.dy).abs(),
+          lessThan(12.0),
+        );
+      }
     },
   );
 
   testWidgets(
-    'Sub-pages (Appearance, Diagnostics, About) adapt to wide screens without left-hugging dead area',
+    'Sub-pages (Appearance, Diagnostics, About) stay single centered columns at 1200, 1920, 3840',
     (tester) async {
       final udpPort = TextEditingController(text: '19480');
       final barNotifier = ValueNotifier<int>(0);
@@ -543,14 +541,20 @@ void main() {
         tester.binding.setSurfaceSize(null);
       });
 
-      // AppearanceView: 2 columns at 1920 & 3840, centered inside content area
-      for (final size in const [Size(1920, 1080), Size(3840, 2160)]) {
+      const wideSizes = [
+        Size(1200, 900),
+        Size(1920, 1080),
+        Size(3840, 2160),
+      ];
+
+      // AppearanceView: single vertical column, centered at 880 px
+      for (final size in wideSizes) {
         await tester.binding.setSurfaceSize(size);
         await tester.pumpWidget(
           _buildAppShell(
             size: size,
             title: '外观与主题',
-            maxWidth: 1440.0,
+            maxWidth: AdaptivePageScrollView.singleColumnMaxWidth,
             barNotifier: barNotifier,
             loadingNotifier: loadingNotifier,
             child: AppearanceView(
@@ -575,23 +579,33 @@ void main() {
               )
               .first,
         );
-        expect(glassCard.top, closeTo(themeCard.top, 0.5));
-        expect(glassCard.left, greaterThan(themeCard.right));
+        expect(glassCard.left, closeTo(themeCard.left, 0.5));
+        expect(glassCard.right, closeTo(themeCard.right, 0.5));
+        expect(glassCard.top, greaterThanOrEqualTo(themeCard.bottom));
+        expect(
+          themeCard.width,
+          closeTo(AdaptivePageScrollView.singleColumnMaxWidth, 0.5),
+        );
 
         final scaffoldRect = tester.getRect(find.byType(PrismScaffold));
         final leftMargin = themeCard.left - scaffoldRect.left;
-        final rightMargin = scaffoldRect.right - glassCard.right;
+        final rightMargin = scaffoldRect.right - themeCard.right;
         expect(leftMargin, closeTo(rightMargin, 1.5));
+
+        // Inline label-left, control-right rows inside 880 px column.
+        final modeLabel = tester.getRect(find.text('模式'));
+        final modeSegment = tester.getRect(find.text('跟随系统'));
+        expect(modeSegment.left, greaterThan(modeLabel.right));
       }
 
-      // DiagnosticsView: 2 columns at 1920 (fills >=85% viewport) & centered at 3840
-      for (final size in const [Size(1920, 1080), Size(3840, 2160)]) {
+      // DiagnosticsView: single vertical column, centered at 880 px
+      for (final size in wideSizes) {
         await tester.binding.setSurfaceSize(size);
         await tester.pumpWidget(
           _buildAppShell(
             size: size,
             title: '网络与硬件诊断',
-            maxWidth: 1840.0,
+            maxWidth: AdaptivePageScrollView.singleColumnMaxWidth,
             barNotifier: barNotifier,
             loadingNotifier: loadingNotifier,
             child: DiagnosticsView(
@@ -616,42 +630,52 @@ void main() {
         await tester.pump(const Duration(milliseconds: 150));
         expect(tester.takeException(), isNull);
 
-        final latencyCard = tester.getRect(
+        Rect diagCard(String title) => tester.getRect(
           find
-              .ancestor(
-                of: find.text('延迟构成'),
-                matching: find.byType(SectionCard),
-              )
+              .ancestor(of: find.text(title), matching: find.byType(SectionCard))
               .first,
         );
-        final engineCard = tester.getRect(
-          find
-              .ancestor(
-                of: find.text('引擎与网络'),
-                matching: find.byType(SectionCard),
-              )
-              .first,
+        final cards = [
+          diagCard('延迟构成'),
+          diagCard('引擎与网络'),
+          diagCard('音频硬件探测'),
+          diagCard('UDP 抖动探针'),
+        ];
+        for (var i = 1; i < cards.length; i++) {
+          expect(cards[i].left, closeTo(cards[0].left, 0.5));
+          expect(cards[i].right, closeTo(cards[0].right, 0.5));
+          expect(cards[i].top, greaterThanOrEqualTo(cards[i - 1].bottom));
+        }
+        expect(
+          cards.first.width,
+          closeTo(AdaptivePageScrollView.singleColumnMaxWidth, 0.5),
         );
-        expect(engineCard.top, closeTo(latencyCard.top, 0.5));
-        expect(engineCard.left, greaterThan(latencyCard.right));
 
         final scaffoldRect = tester.getRect(find.byType(PrismScaffold));
-        final leftMargin = latencyCard.left - scaffoldRect.left;
-        final rightMargin = scaffoldRect.right - engineCard.right;
+        final leftMargin = cards.first.left - scaffoldRect.left;
+        final rightMargin = scaffoldRect.right - cards.first.right;
         expect(leftMargin, closeTo(rightMargin, 1.5));
-        if (size.width == 1920) {
-          expect(engineCard.right, greaterThanOrEqualTo(1920 * 0.85));
-        }
+
+        // Desktop probe button stays compact rather than stretching across 880 px.
+        final probeButton = tester.getRect(
+          find
+              .ancestor(
+                of: find.text('开启探针'),
+                matching: find.byType(FilledButton),
+              )
+              .first,
+        );
+        expect(probeButton.width, lessThan(260));
       }
 
-      // AboutView: centered moderate column at 1920 & 3840 (not stuck left)
-      for (final size in const [Size(1920, 1080), Size(3840, 2160)]) {
+      // AboutView: centered single column sharing the same 880 px maxWidth
+      for (final size in wideSizes) {
         await tester.binding.setSurfaceSize(size);
         await tester.pumpWidget(
           _buildAppShell(
             size: size,
             title: '关于',
-            maxWidth: 880.0,
+            maxWidth: AdaptivePageScrollView.singleColumnMaxWidth,
             barNotifier: barNotifier,
             loadingNotifier: loadingNotifier,
             child: AboutView(updates: updates, onInstallStarted: () {}),
@@ -664,13 +688,17 @@ void main() {
         final scaffoldRect = tester.getRect(find.byType(PrismScaffold));
         final leftMargin = heroRect.left - scaffoldRect.left;
         final rightMargin = scaffoldRect.right - heroRect.right;
+        expect(
+          heroRect.width,
+          closeTo(AdaptivePageScrollView.singleColumnMaxWidth, 0.5),
+        );
         expect(leftMargin, closeTo(rightMargin, 1.5));
       }
     },
   );
 
   testWidgets(
-    'All views render cleanly at 1.35x text scale across 390, 900, 1280, 1920, 3840',
+    'All views render cleanly at 1.35x text scale across 390, 900, 1200, 1280, 1920, 3840',
     (tester) async {
       final nameCtrl = TextEditingController();
       final portCtrl = TextEditingController(text: '19480');
@@ -695,6 +723,7 @@ void main() {
       const sizes = [
         Size(390, 844),
         Size(900, 760),
+        Size(1200, 800),
         Size(1280, 800),
         Size(1920, 1080),
         Size(3840, 2160),
@@ -705,10 +734,14 @@ void main() {
 
         final pages = <(String, double?, Widget)>[
           ('仪表盘', null, _buildDashboard(portCtrl)),
-          ('设置', null, _buildSettings(nameCtrl, portCtrl)),
+          (
+            '设置',
+            AdaptivePageScrollView.singleColumnMaxWidth,
+            _buildSettings(nameCtrl, portCtrl),
+          ),
           (
             '外观与主题',
-            1440.0,
+            AdaptivePageScrollView.singleColumnMaxWidth,
             AppearanceView(
               settings: const AppearanceSettings(useDynamicColor: false),
               onChanged: (_) {},
@@ -716,7 +749,7 @@ void main() {
           ),
           (
             '网络与硬件诊断',
-            1840.0,
+            AdaptivePageScrollView.singleColumnMaxWidth,
             DiagnosticsView(
               snapshot: _snapshot(),
               instanceId: BigInt.one,
@@ -735,7 +768,11 @@ void main() {
               onExportLatencyTrace: () async => '',
             ),
           ),
-          ('关于', 880.0, AboutView(updates: updates, onInstallStarted: () {})),
+          (
+            '关于',
+            AdaptivePageScrollView.singleColumnMaxWidth,
+            AboutView(updates: updates, onInstallStarted: () {}),
+          ),
         ];
 
         for (final (title, maxWidth, page) in pages) {

@@ -173,57 +173,17 @@ class SettingsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isMobile = ViewScope.isMobileOf(context);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final contentWidth = constraints.maxWidth;
-        final automationCard = _buildAutomationCard(context);
-        final deviceAndTrustCard = _buildDeviceAndTrustCard(context);
-        final audioTransportCard = _buildAudioTransportCard(context);
-        final desktopTrayCard = !isAndroid
-            ? _buildDesktopTrayCard(context)
-            : null;
-        final appearanceAndToolsCard = _buildAppearanceAndToolsCard(context);
-        final aboutCard = _buildAboutCard(context);
-
-        if (contentWidth >= 1560) {
-          return AdaptiveCardColumns(
-            gap: AppSpacing.xl,
-            columns: [
-              [automationCard, deviceAndTrustCard],
-              [audioTransportCard],
-              [?desktopTrayCard, appearanceAndToolsCard, aboutCard],
-            ],
-          );
-        }
-
-        if (contentWidth >= 920) {
-          return AdaptiveCardColumns(
-            gap: AppSpacing.lg,
-            columns: isAndroid
-                ? [
-                    [automationCard, audioTransportCard],
-                    [deviceAndTrustCard, appearanceAndToolsCard, aboutCard],
-                  ]
-                : [
-                    [automationCard, deviceAndTrustCard, ?desktopTrayCard],
-                    [audioTransportCard, appearanceAndToolsCard, aboutCard],
-                  ],
-          );
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: isMobile ? AppSpacing.md : AppSpacing.lg,
-          children: [
-            automationCard,
-            deviceAndTrustCard,
-            audioTransportCard,
-            ?desktopTrayCard,
-            appearanceAndToolsCard,
-            aboutCard,
-          ],
-        );
-      },
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: isMobile ? AppSpacing.md : AppSpacing.lg,
+      children: [
+        _buildAutomationCard(context),
+        _buildDeviceAndTrustCard(context),
+        _buildAudioTransportCard(context),
+        if (!isAndroid) _buildDesktopTrayCard(context),
+        _buildAppearanceAndToolsCard(context),
+        _buildAboutCard(context),
+      ],
     );
   }
 
@@ -303,103 +263,87 @@ class SettingsView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
+          SettingControlRow(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.lg,
               AppSpacing.xs,
               AppSpacing.lg,
-              AppSpacing.lg,
+              AppSpacing.md,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            label: Text('本机显示名称', style: context.listTitleStyle),
+            controlWidth: 384,
+            control: Row(
               spacing: AppSpacing.sm,
               children: [
-                Text('本机显示名称', style: context.listTitleStyle),
-                Row(
-                  spacing: AppSpacing.sm,
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: deviceNameController,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => onSaveDeviceName(),
-                        inputFormatters: [LengthLimitingTextInputFormatter(40)],
-                        style: AppTextStyle.body
+                Expanded(
+                  child: TextField(
+                    controller: deviceNameController,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => onSaveDeviceName(),
+                    inputFormatters: [LengthLimitingTextInputFormatter(40)],
+                    style: AppTextStyle.body
+                        .of(context, emphasized: true)
+                        .copyWith(color: cs.onSurface),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: true,
+                      fillColor: SurfaceLevel.inset.colorOf(cs),
+                      border: const AppInputBorder(
+                        borderSide: BorderSide.none,
+                        borderRadius: AppRadius.md,
+                      ),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: isAndroid ? 11 : 9,
+                      ),
+                      hintText: fallbackName,
+                      hintStyle: AppTextStyle.subheadline
+                          .of(context)
+                          .copyWith(
+                            fontWeight: FontWeight.w400,
+                            color: cs.onSurfaceVariant.opacity60,
+                          ),
+                    ),
+                  ),
+                ),
+                ElasticPress(
+                  maxGrowth: 4,
+                  child: PressSurface(
+                    fill: cs.primaryContainer,
+                    shape: AppShape.md,
+                    inkColor: cs.onPrimaryContainer,
+                    minimum: BoxConstraints(
+                      minWidth: 64,
+                      minHeight: isAndroid ? 44 : 40,
+                    ),
+                    onPressed: onSaveDeviceName,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.lg,
+                      vertical: AppSpacing.sm,
+                    ),
+                    child: Center(
+                      child: Text(
+                        '保存',
+                        maxLines: 1,
+                        style: AppTextStyle.footnote
                             .of(context, emphasized: true)
-                            .copyWith(color: cs.onSurface),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          filled: true,
-                          fillColor: SurfaceLevel.inset.colorOf(cs),
-                          border: const AppInputBorder(
-                            borderSide: BorderSide.none,
-                            borderRadius: AppRadius.md,
-                          ),
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: AppSpacing.md,
-                            vertical: isAndroid ? 11 : 9,
-                          ),
-                          hintText: fallbackName,
-                          hintStyle: AppTextStyle.subheadline
-                              .of(context)
-                              .copyWith(
-                                fontWeight: FontWeight.w400,
-                                color: cs.onSurfaceVariant.opacity60,
-                              ),
-                        ),
+                            .copyWith(color: cs.onPrimaryContainer),
                       ),
                     ),
-                    ElasticPress(
-                      maxGrowth: 4,
-                      child: PressSurface(
-                        fill: cs.primaryContainer,
-                        shape: AppShape.md,
-                        inkColor: cs.onPrimaryContainer,
-                        minimum: BoxConstraints(
-                          minWidth: 64,
-                          minHeight: isAndroid ? 44 : 40,
-                        ),
-                        onPressed: onSaveDeviceName,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.lg,
-                          vertical: AppSpacing.sm,
-                        ),
-                        child: Center(
-                          child: Text(
-                            '保存',
-                            maxLines: 1,
-                            style: AppTextStyle.footnote
-                                .of(context, emphasized: true)
-                                .copyWith(color: cs.onPrimaryContainer),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ),
           ),
           if (isAndroid) ...[
             const CardRowDivider(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.md,
-                AppSpacing.lg,
-                AppSpacing.lg,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: AppSpacing.sm,
-                children: [
-                  Text('接收端被占用时', style: context.listTitleStyle),
-                  DriftlessSegmentedControl<String>(
-                    segments: _settingsMultiDeviceSegments,
-                    value: effectivePolicy,
-                    onChanged: onMultiDevicePolicyChanged,
-                  ),
-                ],
+            SettingControlRow(
+              label: Text('接收端被占用时', style: context.listTitleStyle),
+              controlWidth: 360,
+              control: DriftlessSegmentedControl<String>(
+                segments: _settingsMultiDeviceSegments,
+                value: effectivePolicy,
+                onChanged: onMultiDevicePolicyChanged,
               ),
             ),
           ],
@@ -516,32 +460,21 @@ class SettingsView extends StatelessWidget {
               ),
             ),
             const CardRowDivider(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.md,
-                AppSpacing.lg,
-                AppSpacing.lg,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: AppSpacing.sm,
-                children: [
-                  Text('默认缓冲档位', style: context.listTitleStyle),
-                  DriftlessSegmentedControl<double>(
-                    segments: DriftlessFormat.bufferSegments,
-                    value: DriftlessFormat.nearestBufferPreset(targetBufferMs),
-                    onChanged: (ms) {
-                      onBufferPresetChanged(ms);
-                      if (_isRunning) {
-                        BannerHost.maybeOf(context)?.show(
-                          '目标缓冲已切换至 ${ms.toInt()} ms',
-                          level: BannerLevel.info,
-                        );
-                      }
-                    },
-                  ),
-                ],
+            SettingControlRow(
+              label: Text('默认缓冲档位', style: context.listTitleStyle),
+              controlWidth: 360,
+              control: DriftlessSegmentedControl<double>(
+                segments: DriftlessFormat.bufferSegments,
+                value: DriftlessFormat.nearestBufferPreset(targetBufferMs),
+                onChanged: (ms) {
+                  onBufferPresetChanged(ms);
+                  if (_isRunning) {
+                    BannerHost.maybeOf(context)?.show(
+                      '目标缓冲已切换至 ${ms.toInt()} ms',
+                      level: BannerLevel.info,
+                    );
+                  }
+                },
               ),
             ),
             const CardRowDivider(),
@@ -642,23 +575,44 @@ class SettingsView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
+          SettingControlRow(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.lg,
               AppSpacing.xs,
               AppSpacing.lg,
-              AppSpacing.lg,
+              AppSpacing.md,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppSpacing.sm,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('采集音源', style: context.listTitleStyle),
-                    ),
-                    if (captureMode == 'endpoint_loopback')
+            label: Text('采集音源', style: context.listTitleStyle),
+            controlWidth: 384,
+            control: DriftlessSegmentedControl<String>(
+              segments: _settingsCaptureModeSegments,
+              value: captureMode,
+              enabled: !locked,
+              onChanged: onCaptureModeChanged,
+            ),
+          ),
+          if (captureMode == 'endpoint_loopback')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                0,
+                AppSpacing.lg,
+                AppSpacing.lg,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: AppSpacing.sm,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '播放设备',
+                          style: AppTextStyle.caption1
+                              .of(context, emphasized: true)
+                              .copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ),
                       IconButton(
                         tooltip: '刷新播放设备',
                         onPressed: locked || loadingEndpoints
@@ -676,16 +630,8 @@ class SettingsView extends StatelessWidget {
                                 size: 18,
                               ),
                       ),
-                  ],
-                ),
-                DriftlessSegmentedControl<String>(
-                  segments: _settingsCaptureModeSegments,
-                  value: captureMode,
-                  enabled: !locked,
-                  onChanged: onCaptureModeChanged,
-                ),
-                if (captureMode == 'endpoint_loopback') ...[
-                  const SizedBox(height: AppSpacing.xs),
+                    ],
+                  ),
                   if (endpoints.isEmpty)
                     Text(
                       loadingEndpoints ? '正在枚举播放设备…' : '未找到可用播放设备',
@@ -710,60 +656,37 @@ class SettingsView extends StatelessWidget {
                       ],
                     ),
                 ],
-              ],
+              ),
+            ),
+          const CardRowDivider(),
+          SettingControlRow(
+            label: Text('传输格式', style: context.listTitleStyle),
+            controlWidth: 384,
+            control: DriftlessSegmentedControl<String>(
+              segments: _settingsFormatSegments,
+              value: sampleFormat,
+              enabled: !locked,
+              onChanged: onSampleFormatChanged,
             ),
           ),
           const CardRowDivider(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.lg,
-              AppSpacing.md,
-              AppSpacing.lg,
-              AppSpacing.lg,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+          SettingControlRow(
+            label: Row(
               spacing: AppSpacing.sm,
               children: [
-                Text('传输格式', style: context.listTitleStyle),
-                DriftlessSegmentedControl<String>(
-                  segments: _settingsFormatSegments,
-                  value: sampleFormat,
-                  enabled: !locked,
-                  onChanged: onSampleFormatChanged,
+                Flexible(
+                  child: Text('抗丢包冗余', style: context.listTitleStyle),
                 ),
+                if (_isStreaming && snapshot.redundancyActive)
+                  const DriftlessChip(label: '生效中', tone: ChipTone.accent),
               ],
             ),
-          ),
-          const CardRowDivider(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.lg,
-              AppSpacing.md,
-              AppSpacing.lg,
-              AppSpacing.lg,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppSpacing.sm,
-              children: [
-                Row(
-                  spacing: AppSpacing.sm,
-                  children: [
-                    Flexible(
-                      child: Text('抗丢包冗余', style: context.listTitleStyle),
-                    ),
-                    if (_isStreaming && snapshot.redundancyActive)
-                      const DriftlessChip(label: '生效中', tone: ChipTone.accent),
-                  ],
-                ),
-                DriftlessSegmentedControl<String>(
-                  segments: _settingsRedundancySegments,
-                  value: redundancyMode,
-                  enabled: !locked,
-                  onChanged: onRedundancyModeChanged,
-                ),
-              ],
+            controlWidth: 384,
+            control: DriftlessSegmentedControl<String>(
+              segments: _settingsRedundancySegments,
+              value: redundancyMode,
+              enabled: !locked,
+              onChanged: onRedundancyModeChanged,
             ),
           ),
           const CardRowDivider(),

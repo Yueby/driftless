@@ -1387,14 +1387,9 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   }
 
   Widget _buildActivePage(BuildContext context, {required bool isMobile}) {
-    final double? maxWidth = switch ((_tabIndex, _settingsSubPage)) {
-      (0, _) => null,
-      (1, null) => null,
-      (1, SettingsSubPage.diagnostics) => 1840.0,
-      (1, SettingsSubPage.appearance) => 1440.0,
-      (1, SettingsSubPage.about) => 880.0,
-      _ => null,
-    };
+    final double? maxWidth = _tabIndex == 0
+        ? null
+        : AdaptivePageScrollView.singleColumnMaxWidth;
 
     final Widget pageChild;
     final String scrollKey;

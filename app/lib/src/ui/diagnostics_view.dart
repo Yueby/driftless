@@ -187,15 +187,7 @@ class DiagnosticsView extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final contentWidth = constraints.maxWidth;
-        final twoColumns = contentWidth >= 960;
-        final gap = contentWidth >= 1560
-            ? AppSpacing.xl
-            : sectionGap;
-        final udpCardWidth = twoColumns
-            ? (contentWidth - gap) / 2
-            : contentWidth;
-        final metricColumns = udpCardWidth >= 600 ? 4 : 2;
+        final metricColumns = constraints.maxWidth >= 600 ? 4 : 2;
         final metricRows = <Widget>[];
         for (var i = 0; i < udpMetrics.length; i += metricColumns) {
           final slice = udpMetrics.sublist(
@@ -353,6 +345,28 @@ class DiagnosticsView extends StatelessWidget {
           ),
         );
 
+        final probeActionButton = ElasticButton(
+          child: FilledButton(
+            onPressed: probeActive ? onStopUdpProbe : onStartUdpProbe,
+            style: probeActive
+                ? ButtonStyle.from(
+                    backgroundColor: cs.errorContainer,
+                    foregroundColor: cs.onErrorContainer,
+                    minimumSize: Size(
+                      isMobile ? double.infinity : 120,
+                      isMobile ? 44 : 40,
+                    ),
+                  )
+                : ButtonStyle.from(
+                    minimumSize: Size(
+                      isMobile ? double.infinity : 120,
+                      isMobile ? 44 : 40,
+                    ),
+                  ),
+            child: Text(probeActive ? '停止探针' : '开启探针'),
+          ),
+        );
+
         // 4. UDP Jitter & Clock Skew Probe
         final udpProbeCard = SectionCard(
           info: const Info(
@@ -422,23 +436,12 @@ class DiagnosticsView extends StatelessWidget {
                   AppSpacing.lg,
                   AppSpacing.md,
                 ),
-                child: ElasticButton(
-                  child: FilledButton(
-                    onPressed: probeActive
-                        ? onStopUdpProbe
-                        : onStartUdpProbe,
-                    style: probeActive
-                        ? ButtonStyle.from(
-                            backgroundColor: cs.errorContainer,
-                            foregroundColor: cs.onErrorContainer,
-                            minimumSize: const Size(double.infinity, 44),
-                          )
-                        : ButtonStyle.from(
-                            minimumSize: const Size(double.infinity, 44),
-                          ),
-                    child: Text(probeActive ? '停止探针' : '开启探针'),
-                  ),
-                ),
+                child: isMobile
+                    ? probeActionButton
+                    : Align(
+                        alignment: Alignment.centerLeft,
+                        child: probeActionButton,
+                      ),
               ),
               const CardRowDivider(),
               Padding(
@@ -480,33 +483,9 @@ class DiagnosticsView extends StatelessWidget {
             InlineErrorCard(message: err),
         ];
 
-        if (twoColumns) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: gap,
-            children: [
-              AdaptiveCardColumns(
-                gap: gap,
-                columns: [
-                  [latencyCard, hardwareProbeCard],
-                  [
-                    engineCard,
-                    if (networkError case final err?)
-                      InlineErrorCard(message: err),
-                    udpProbeCard,
-                    if (udpMessage case final msg?)
-                      InlineErrorCard(message: msg),
-                  ],
-                ],
-              ),
-              ...trailingErrors,
-            ],
-          );
-        }
-
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: gap,
+          spacing: sectionGap,
           children: [
             latencyCard,
             engineCard,

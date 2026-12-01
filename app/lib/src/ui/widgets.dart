@@ -32,6 +32,10 @@ class AdaptivePageScrollView extends StatelessWidget {
     required this.child,
   });
 
+  /// Shared maximum content width for centered single-column pages
+  /// (Settings, Diagnostics, Appearance, About).
+  static const double singleColumnMaxWidth = 880.0;
+
   final bool isMobile;
   final double? maxWidth;
   final Widget child;
@@ -65,40 +69,59 @@ class AdaptivePageScrollView extends StatelessWidget {
   }
 }
 
-/// Balanced multi-column card stack for desktop/wide layouts.
-///
-/// Renders each list in [columns] as a top-aligned vertical stack of stretched
-/// cards with a uniform [gap] both between columns and between stacked cards.
-class AdaptiveCardColumns extends StatelessWidget {
-  const AdaptiveCardColumns({
+/// Setting row that aligns [label] on the left and a bounded [control] on the
+/// right on desktop/wide surfaces, while stacking vertically on mobile or
+/// narrow widths so controls never stretch awkwardly or clip.
+class SettingControlRow extends StatelessWidget {
+  const SettingControlRow({
     super.key,
-    required this.columns,
-    required this.gap,
-    this.flexes,
+    required this.label,
+    required this.control,
+    this.controlWidth = 360.0,
+    this.minLabelWidth = 200.0,
+    this.padding = const EdgeInsets.fromLTRB(
+      AppSpacing.lg,
+      AppSpacing.md,
+      AppSpacing.lg,
+      AppSpacing.md,
+    ),
   });
 
-  final List<List<Widget>> columns;
-  final double gap;
-  final List<int>? flexes;
+  final Widget label;
+  final Widget control;
+  final double controlWidth;
+  final double minLabelWidth;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
-    assert(flexes == null || flexes!.length == columns.length);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: gap,
-      children: [
-        for (var i = 0; i < columns.length; i++)
-          Expanded(
-            flex: flexes != null ? flexes![i] : 1,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              spacing: gap,
-              children: columns[i],
-            ),
-          ),
-      ],
+    final isMobile = ViewScope.isMobileOf(context);
+    return Padding(
+      padding: padding,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final inline =
+              !isMobile &&
+              constraints.maxWidth >=
+                  controlWidth + minLabelWidth + AppSpacing.lg;
+          if (inline) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              spacing: AppSpacing.lg,
+              children: [
+                Expanded(child: label),
+                SizedBox(width: controlWidth, child: control),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            spacing: AppSpacing.sm,
+            children: [label, control],
+          );
+        },
+      ),
     );
   }
 }
