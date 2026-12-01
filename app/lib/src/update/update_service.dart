@@ -17,6 +17,11 @@ class UpdateException implements Exception {
   String toString() => message;
 }
 
+/// The repository has no published (non-prerelease) release yet; not an error for the user.
+class NoReleaseException extends UpdateException {
+  const NoReleaseException() : super('还没有发布过正式版本。');
+}
+
 class ReleaseAsset {
   const ReleaseAsset({
     required this.name,
@@ -129,7 +134,7 @@ class UpdateService {
           .join()
           .timeout(const Duration(seconds: 20));
       if (response.statusCode == HttpStatus.notFound) {
-        throw const UpdateException('还没有发布过正式版本。');
+        throw const NoReleaseException();
       }
       if (response.statusCode != HttpStatus.ok) {
         throw UpdateException('检查更新失败（HTTP ${response.statusCode}）。');

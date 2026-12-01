@@ -83,6 +83,9 @@ class UpdateController extends ChangeNotifier {
       } else {
         _set(UpdateStage.available);
       }
+    } on NoReleaseException {
+      _release = null;
+      _set(UpdateStage.upToDate);
     } on UpdateException catch (error) {
       _set(UpdateStage.failed, error: error.message);
     } catch (error) {
