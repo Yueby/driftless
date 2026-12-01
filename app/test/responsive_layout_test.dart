@@ -14,6 +14,7 @@ import 'package:driftless/src/update/update_controller.dart';
 import 'package:driftless/src/update/update_service.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 FfiEngineSnapshot _snapshot({
@@ -84,6 +85,26 @@ class _IdleUpdateService extends UpdateService {
       Future<ReleaseInfo>.error(const UpdateException('offline'));
 }
 
+const _backButtonKey = ValueKey('test_app_bar_back');
+const _refreshButtonKey = ValueKey('test_app_bar_refresh');
+const _backButtonTooltip = '返回设置';
+const _refreshButtonTooltip = '刷新网络与设备';
+
+Rect _appBarTitleRect(WidgetTester tester, String title) => tester.getRect(
+  find.descendant(of: find.byType(AppBar), matching: find.text(title)),
+);
+
+Rect _appBarBackRect(WidgetTester tester) => tester.getRect(
+  find.descendant(of: find.byType(AppBar), matching: find.byKey(_backButtonKey)),
+);
+
+Rect _appBarRefreshRect(WidgetTester tester) => tester.getRect(
+  find.descendant(
+    of: find.byType(AppBar),
+    matching: find.byKey(_refreshButtonKey),
+  ),
+);
+
 Widget _buildAppShell({
   required Size size,
   required String title,
@@ -91,6 +112,10 @@ Widget _buildAppShell({
   required Widget child,
   required ValueNotifier<int> barNotifier,
   required ValueNotifier<bool> loadingNotifier,
+  bool hasBackButton = false,
+  VoidCallback? onBack,
+  bool showRefresh = false,
+  VoidCallback? onRefresh,
   double textScale = 1.0,
 }) {
   final isMobile = size.width < 680;
@@ -105,11 +130,44 @@ Widget _buildAppShell({
       backgroundColor: Colors.transparent,
       listenable: barNotifier,
       loading: loadingNotifier,
-      builder: (context) => FloatingBarScrim(
-        child: AppBar(
-          titleSpacing: isMobile ? AppSpacing.lg : AppSpacing.xl,
-          title: Text(title),
-        ),
+      builder: (context) => AdaptivePageAppBar(
+        isMobile: isMobile,
+        title: title,
+        maxWidth: maxWidth,
+        leading: hasBackButton
+            ? Center(
+                child: TonalButtonTheme(
+                  size: TonalButtonSize.bar,
+                  child: ElasticPress(
+                    child: IconButton(
+                      key: _backButtonKey,
+                      tooltip: _backButtonTooltip,
+                      onPressed: onBack ?? () {},
+                      icon: const GlyphIcon(DriftlessGlyphs.back, size: 20),
+                    ),
+                  ),
+                ),
+              )
+            : null,
+        actions: showRefresh
+            ? [
+                TonalButtonTheme(
+                  size: TonalButtonSize.bar,
+                  child: ElasticPress(
+                    child: IconButton(
+                      key: _refreshButtonKey,
+                      tooltip: _refreshButtonTooltip,
+                      onPressed: onRefresh ?? () {},
+                      icon: const GlyphIcon(
+                        DriftlessGlyphs.refresh,
+                        size: 20,
+                        fill: 0,
+                      ),
+                    ),
+                  ),
+                ),
+              ]
+            : const [],
       ),
     ),
     foot: isMobile
@@ -336,6 +394,7 @@ void main() {
             size: size,
             title: '仪表盘',
             maxWidth: null,
+            showRefresh: true,
             barNotifier: barNotifier,
             loadingNotifier: loadingNotifier,
             child: _buildDashboard(portCtrl),
@@ -381,10 +440,14 @@ void main() {
 
       // 1920: full-width grid, Devices & Telemetry side-by-side, top clearance preserved
       await pumpAt(const Size(1920, 1080));
+      final scaffold1920 = tester.getRect(find.byType(PrismScaffold));
+      final title1920 = _appBarTitleRect(tester, '仪表盘');
       final hero1920 = tester.getRect(find.byType(HeroStatusBackdrop));
       final spark1920 = tester.getRect(find.byType(SparklineCard).last);
       final devices1920 = cardRectForTitle('设备');
       final telemetry1920 = cardRectForTitle('链路遥测');
+      expect(title1920.left, closeTo(scaffold1920.left + AppSpacing.xl, 0.5));
+      expect(title1920.left, closeTo(hero1920.left, 0.5));
       expect(hero1920.top, closeTo(hero1280.top, 0.5));
       expect(devices1920.top, closeTo(telemetry1920.top, 0.5));
       expect(telemetry1920.left, greaterThan(devices1920.right));
@@ -403,10 +466,14 @@ void main() {
 
       // 3840 (4K): full-width span >= 85%, 3-column device grid, expanded details clean
       await pumpAt(const Size(3840, 2160));
+      final scaffold3840 = tester.getRect(find.byType(PrismScaffold));
+      final title3840 = _appBarTitleRect(tester, '仪表盘');
       final hero3840 = tester.getRect(find.byType(HeroStatusBackdrop));
       final spark3840 = tester.getRect(find.byType(SparklineCard).last);
       final devices3840 = cardRectForTitle('设备');
       final telemetry3840 = cardRectForTitle('链路遥测');
+      expect(title3840.left, closeTo(scaffold3840.left + AppSpacing.xl, 0.5));
+      expect(title3840.left, closeTo(hero3840.left, 0.5));
       expect(hero3840.top, closeTo(hero1280.top, 0.5));
       expect(devices3840.top, closeTo(telemetry3840.top, 0.5));
       expect(telemetry3840.left, greaterThan(devices3840.right));
@@ -453,6 +520,7 @@ void main() {
             size: size,
             title: '设置',
             maxWidth: AdaptivePageScrollView.singleColumnMaxWidth,
+            showRefresh: true,
             barNotifier: barNotifier,
             loadingNotifier: loadingNotifier,
             child: _buildSettings(nameCtrl, portCtrl),
@@ -481,6 +549,11 @@ void main() {
       final rects390 = allCardRects();
       expectSingleColumn(rects390);
       expect(rects390.first.width, closeTo(390 - AppSpacing.lg * 2, 1.0));
+      final scaffold390 = tester.getRect(find.byType(PrismScaffold));
+      expect(
+        _appBarTitleRect(tester, '设置').left,
+        closeTo(scaffold390.left + AppSpacing.lg, 0.5),
+      );
       // On mobile (<680), SettingControlRow stacks control below its label.
       final captureLabel390 = tester.getRect(find.text('采集音源'));
       final captureSegment390 = tester.getRect(find.text('系统内录'));
@@ -488,11 +561,16 @@ void main() {
 
       // 900: compact desktop single column, no overflow
       await pumpAt(const Size(900, 800));
-      expectSingleColumn(allCardRects());
+      final rects900 = allCardRects();
+      expectSingleColumn(rects900);
+      expect(_appBarTitleRect(tester, '设置').left, closeTo(rects900.first.left, 0.5));
+      expect(_appBarRefreshRect(tester).right, closeTo(rects900.first.right, 0.5));
 
-      // 1200, 1920, 2560, 3840: single column capped at 880 px and centered
+      // 1200, 1280, 1920, 2560, 3840: single column capped at 880 px and centered,
+      // header title left aligns with column left and refresh right aligns with column right
       for (final size in const [
         Size(1200, 900),
+        Size(1280, 720),
         Size(1920, 1080),
         Size(2560, 1440),
         Size(3840, 2160),
@@ -509,6 +587,11 @@ void main() {
         final leftMargin = rects.first.left - scaffoldRect.left;
         final rightMargin = scaffoldRect.right - rects.first.right;
         expect(leftMargin, closeTo(rightMargin, 1.5));
+
+        final titleRect = _appBarTitleRect(tester, '设置');
+        final refreshRect = _appBarRefreshRect(tester);
+        expect(titleRect.left, closeTo(rects.first.left, 0.5));
+        expect(refreshRect.right, closeTo(rects.first.right, 0.5));
 
         // Inline desktop rows: label on left, bounded control on right.
         final captureLabel = tester.getRect(find.text('采集音源'));
@@ -543,18 +626,45 @@ void main() {
 
       const wideSizes = [
         Size(1200, 900),
+        Size(1280, 720),
         Size(1920, 1080),
         Size(3840, 2160),
       ];
 
+      void expectSubPageHeaderAligned({
+        required Size size,
+        required String title,
+        required Rect columnRect,
+        required Rect scaffoldRect,
+        required bool hasRefresh,
+      }) {
+        final titleRect = _appBarTitleRect(tester, title);
+        final backRect = _appBarBackRect(tester);
+        expect(backRect.left, greaterThanOrEqualTo(scaffoldRect.left));
+        expect(titleRect.left, greaterThan(backRect.right));
+        if (size.width >= 1280) {
+          expect(titleRect.left, closeTo(columnRect.left, 0.5));
+        } else {
+          // Narrower desktop without enough margin to outdent: back button
+          // aligns cleanly with the column's left edge.
+          expect(backRect.left, closeTo(columnRect.left, 0.5));
+        }
+        if (hasRefresh) {
+          expect(_appBarRefreshRect(tester).right, closeTo(columnRect.right, 0.5));
+        }
+      }
+
       // AppearanceView: single vertical column, centered at 880 px
       for (final size in wideSizes) {
+        var backTapped = false;
         await tester.binding.setSurfaceSize(size);
         await tester.pumpWidget(
           _buildAppShell(
             size: size,
             title: '外观与主题',
             maxWidth: AdaptivePageScrollView.singleColumnMaxWidth,
+            hasBackButton: true,
+            onBack: () => backTapped = true,
             barNotifier: barNotifier,
             loadingNotifier: loadingNotifier,
             child: AppearanceView(
@@ -591,6 +701,17 @@ void main() {
         final leftMargin = themeCard.left - scaffoldRect.left;
         final rightMargin = scaffoldRect.right - themeCard.right;
         expect(leftMargin, closeTo(rightMargin, 1.5));
+        expectSubPageHeaderAligned(
+          size: size,
+          title: '外观与主题',
+          columnRect: themeCard,
+          scaffoldRect: scaffoldRect,
+          hasRefresh: false,
+        );
+
+        await tester.tap(find.byKey(_backButtonKey));
+        await tester.pump();
+        expect(backTapped, isTrue);
 
         // Inline label-left, control-right rows inside 880 px column.
         final modeLabel = tester.getRect(find.text('模式'));
@@ -606,6 +727,8 @@ void main() {
             size: size,
             title: '网络与硬件诊断',
             maxWidth: AdaptivePageScrollView.singleColumnMaxWidth,
+            hasBackButton: true,
+            showRefresh: true,
             barNotifier: barNotifier,
             loadingNotifier: loadingNotifier,
             child: DiagnosticsView(
@@ -655,6 +778,13 @@ void main() {
         final leftMargin = cards.first.left - scaffoldRect.left;
         final rightMargin = scaffoldRect.right - cards.first.right;
         expect(leftMargin, closeTo(rightMargin, 1.5));
+        expectSubPageHeaderAligned(
+          size: size,
+          title: '网络与硬件诊断',
+          columnRect: cards.first,
+          scaffoldRect: scaffoldRect,
+          hasRefresh: true,
+        );
 
         // Desktop probe button stays compact rather than stretching across 880 px.
         final probeButton = tester.getRect(
@@ -676,6 +806,7 @@ void main() {
             size: size,
             title: '关于',
             maxWidth: AdaptivePageScrollView.singleColumnMaxWidth,
+            hasBackButton: true,
             barNotifier: barNotifier,
             loadingNotifier: loadingNotifier,
             child: AboutView(updates: updates, onInstallStarted: () {}),
@@ -693,7 +824,43 @@ void main() {
           closeTo(AdaptivePageScrollView.singleColumnMaxWidth, 0.5),
         );
         expect(leftMargin, closeTo(rightMargin, 1.5));
+        expectSubPageHeaderAligned(
+          size: size,
+          title: '关于',
+          columnRect: heroRect,
+          scaffoldRect: scaffoldRect,
+          hasRefresh: false,
+        );
       }
+
+      // Mobile (<680) sub-page preserves standard mobile back-button + title layout.
+      var mobileBackTapped = false;
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      await tester.pumpWidget(
+        _buildAppShell(
+          size: const Size(390, 844),
+          title: '外观与主题',
+          maxWidth: AdaptivePageScrollView.singleColumnMaxWidth,
+          hasBackButton: true,
+          onBack: () => mobileBackTapped = true,
+          barNotifier: barNotifier,
+          loadingNotifier: loadingNotifier,
+          child: AppearanceView(
+            settings: const AppearanceSettings(useDynamicColor: false),
+            onChanged: (_) {},
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(tester.takeException(), isNull);
+      final mobileScaffold = tester.getRect(find.byType(PrismScaffold));
+      final mobileBack = _appBarBackRect(tester);
+      final mobileTitle = _appBarTitleRect(tester, '外观与主题');
+      expect(mobileBack.left, closeTo(mobileScaffold.left + AppSpacing.lg, 0.5));
+      expect(mobileTitle.left, greaterThan(mobileBack.right));
+      await tester.tap(find.byKey(_backButtonKey));
+      await tester.pump();
+      expect(mobileBackTapped, isTrue);
     },
   );
 
@@ -732,16 +899,20 @@ void main() {
       for (final size in sizes) {
         await tester.binding.setSurfaceSize(size);
 
-        final pages = <(String, double?, Widget)>[
-          ('仪表盘', null, _buildDashboard(portCtrl)),
+        final pages = <(String, double?, bool, bool, Widget)>[
+          ('仪表盘', null, false, true, _buildDashboard(portCtrl)),
           (
             '设置',
             AdaptivePageScrollView.singleColumnMaxWidth,
+            false,
+            true,
             _buildSettings(nameCtrl, portCtrl),
           ),
           (
             '外观与主题',
             AdaptivePageScrollView.singleColumnMaxWidth,
+            true,
+            false,
             AppearanceView(
               settings: const AppearanceSettings(useDynamicColor: false),
               onChanged: (_) {},
@@ -750,6 +921,8 @@ void main() {
           (
             '网络与硬件诊断',
             AdaptivePageScrollView.singleColumnMaxWidth,
+            true,
+            true,
             DiagnosticsView(
               snapshot: _snapshot(),
               instanceId: BigInt.one,
@@ -771,16 +944,20 @@ void main() {
           (
             '关于',
             AdaptivePageScrollView.singleColumnMaxWidth,
+            true,
+            false,
             AboutView(updates: updates, onInstallStarted: () {}),
           ),
         ];
 
-        for (final (title, maxWidth, page) in pages) {
+        for (final (title, maxWidth, hasBack, showRefresh, page) in pages) {
           await tester.pumpWidget(
             _buildAppShell(
               size: size,
               title: title,
               maxWidth: maxWidth,
+              hasBackButton: hasBack,
+              showRefresh: showRefresh,
               barNotifier: barNotifier,
               loadingNotifier: loadingNotifier,
               textScale: 1.35,

@@ -69,6 +69,117 @@ class AdaptivePageScrollView extends StatelessWidget {
   }
 }
 
+/// Floating page [AppBar] paired with [AdaptivePageScrollView].
+///
+/// Always renders a full-width [FloatingBarScrim] across the top of the
+/// scaffold. When [isMobile] is true or [maxWidth] is null (full-width pages
+/// such as Dashboard), uses the standard full-width [AppBar] layout.
+///
+/// When [maxWidth] is set on desktop/wide surfaces (`!isMobile`), aligns the
+/// page title with the centered content column's left edge and trailing
+/// [actions] with the column's right edge. When a [leading] back button is
+/// present, it sits in the left margin whenever there is enough room so the
+/// title stays aligned with the column's left edge, falling back inline at the
+/// column's left edge on narrower desktop widths.
+class AdaptivePageAppBar extends StatelessWidget {
+  const AdaptivePageAppBar({
+    super.key,
+    required this.isMobile,
+    required this.title,
+    this.maxWidth,
+    this.leading,
+    this.actions = const [],
+  });
+
+  final bool isMobile;
+  final String title;
+  final double? maxWidth;
+  final Widget? leading;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final titleWidget = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: AppTextStyle.pageTitle
+          .of(context, emphasized: true)
+          .copyWith(color: cs.onSurface),
+    );
+
+    if (isMobile || maxWidth == null) {
+      return FloatingBarScrim(
+        child: AppBar(
+          leading: leading,
+          titleSpacing: leading != null
+              ? 0
+              : (isMobile ? AppSpacing.lg : AppSpacing.xl),
+          title: titleWidget,
+          actions: actions.isEmpty
+              ? const []
+              : genActions(actions, edge: AppBarActionEdge.container),
+        ),
+      );
+    }
+
+    final columnMaxWidth = maxWidth!;
+    final trailingActions = actions.isEmpty
+        ? const <Widget>[]
+        : <Widget>[
+            const SizedBox(width: AppSpacing.md),
+            ...separatedBy(
+              actions,
+              SizedBox(width: AppBarActionEdge.container.gap),
+            ),
+          ];
+
+    return FloatingBarScrim(
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final availableWidth = constraints.maxWidth;
+            final innerWidth = math.max(0.0, availableWidth - AppSpacing.xl * 2);
+            final columnWidth = math.min(innerWidth, columnMaxWidth);
+            final columnInset = (availableWidth - columnWidth) / 2;
+
+            final double startPad;
+            if (leading == null) {
+              startPad = columnInset;
+            } else {
+              final compact = isCompactBar(context, false);
+              final leadingWidth = appBarLeadingWidth(compact);
+              final leadingInset = appBarActionInset(compact);
+              if (columnInset >= leadingWidth) {
+                startPad = columnInset - leadingWidth;
+              } else {
+                startPad = math.max(0.0, columnInset - leadingInset);
+              }
+            }
+
+            return Padding(
+              padding: EdgeInsetsDirectional.only(
+                start: startPad,
+                end: columnInset,
+              ),
+              child: AppBar(
+                leading: leading,
+                titleSpacing: 0,
+                clipBehavior: Clip.none,
+                title: titleWidget,
+                actions: trailingActions,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
 /// Setting row that aligns [label] on the left and a bounded [control] on the
 /// right on desktop/wide surfaces, while stacking vertically on mobile or
 /// narrow widths so controls never stretch awkwardly or clip.

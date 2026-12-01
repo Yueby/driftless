@@ -1386,10 +1386,11 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     _barNotifier.value++;
   }
 
+  double? get _activePageMaxWidth =>
+      _tabIndex == 0 ? null : AdaptivePageScrollView.singleColumnMaxWidth;
+
   Widget _buildActivePage(BuildContext context, {required bool isMobile}) {
-    final double? maxWidth = _tabIndex == 0
-        ? null
-        : AdaptivePageScrollView.singleColumnMaxWidth;
+    final maxWidth = _activePageMaxWidth;
 
     final Widget pageChild;
     final String scrollKey;
@@ -1626,7 +1627,6 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   }
 
   Widget _buildAppBar(BuildContext context, {required bool isMobile}) {
-    final cs = context.colorScheme;
     final glass = LiquidGlassScope.of(context);
     final inSubPage = _tabIndex == 1 && _settingsSubPage != null;
 
@@ -1678,22 +1678,12 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           )
         : null;
 
-    return FloatingBarScrim(
-      child: AppBar(
-        leading: leading,
-        titleSpacing: inSubPage ? 0 : (isMobile ? AppSpacing.lg : AppSpacing.xl),
-        title: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: AppTextStyle.pageTitle
-              .of(context, emphasized: true)
-              .copyWith(color: cs.onSurface),
-        ),
-        actions: actions.isEmpty
-            ? const []
-            : genActions(actions, edge: AppBarActionEdge.container),
-      ),
+    return AdaptivePageAppBar(
+      isMobile: isMobile,
+      title: title,
+      maxWidth: _activePageMaxWidth,
+      leading: leading,
+      actions: actions,
     );
   }
 
