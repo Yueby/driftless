@@ -378,6 +378,7 @@ class ScallopedHeroButton extends StatefulWidget {
     required this.busy,
     required this.semanticLabel,
     required this.onPressed,
+    this.enabled = true,
     this.size = 76,
   });
 
@@ -385,6 +386,7 @@ class ScallopedHeroButton extends StatefulWidget {
   final bool busy;
   final String semanticLabel;
   final VoidCallback onPressed;
+  final bool enabled;
   final double size;
 
   @override
@@ -500,35 +502,44 @@ class _ScallopedHeroButtonState extends State<ScallopedHeroButton>
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
     final disableMotion = _disableMotion;
-    final fillColor = cs.primary;
-    final iconColor = cs.onPrimary;
-    final glowColor = widget.isRunning
+    final interactive = widget.enabled && !widget.busy;
+    final fillColor = widget.enabled
+        ? cs.primary
+        : SurfaceLevel.inset.colorOf(cs);
+    final iconColor = widget.enabled
+        ? cs.onPrimary
+        : cs.onSurfaceVariant.opacity60;
+    final glowColor = !widget.enabled
+        ? const Color(0x00000000)
+        : widget.isRunning
         ? cs.primary.withValues(
             alpha: cs.brightness == Brightness.dark ? 0.34 : 0.22,
           )
         : cs.primary.withValues(
             alpha: cs.brightness == Brightness.dark ? 0.14 : 0.08,
           );
-    final highlightColor = Colors.white.withValues(
-      alpha: cs.brightness == Brightness.dark ? 0.14 : 0.22,
-    );
+    final highlightColor = widget.enabled
+        ? Colors.white.withValues(
+            alpha: cs.brightness == Brightness.dark ? 0.14 : 0.22,
+          )
+        : const Color(0x00000000);
 
     return RepaintBoundary(
       child: Semantics(
         button: true,
-        enabled: !widget.busy,
+        enabled: interactive,
         label: widget.semanticLabel,
         child: ElasticPress(
-          enabled: !widget.busy,
+          enabled: interactive,
           maxGrowth: 10,
           child: ElasticHover(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: widget.busy ? null : widget.onPressed,
+              onTap: interactive ? widget.onPressed : null,
               child: MouseRegion(
-                cursor: widget.busy
-                    ? SystemMouseCursors.basic
-                    : SystemMouseCursors.click,
+                cursor: interactive
+                    ? SystemMouseCursors.click
+                    : SystemMouseCursors.basic,
                 child: SizedBox.square(
                   dimension: widget.size,
                   child: Stack(
@@ -1798,6 +1809,114 @@ class BluetoothRouteWarningCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+enum NoticeTone { neutral, warning, success }
+
+/// Quiet inline notice banner with a leading status dot and optional trailing
+/// action button. Stacks the action neatly below the message on narrow widths
+/// or enlarged text scales so it never overflows.
+class QuietNoticeBox extends StatelessWidget {
+  const QuietNoticeBox({
+    super.key,
+    required this.message,
+    this.tone = NoticeTone.neutral,
+    this.action,
+  });
+
+  final String message;
+  final NoticeTone tone;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final (bg, fg, dotColor) = switch (tone) {
+      NoticeTone.neutral => (
+        SurfaceLevel.inset.colorOf(cs),
+        cs.onSurface,
+        cs.primary,
+      ),
+      NoticeTone.warning => (
+        cs.warningContainer,
+        cs.onWarningContainer,
+        cs.warning,
+      ),
+      NoticeTone.success => (
+        cs.successContainer,
+        cs.onSuccessContainer,
+        cs.success,
+      ),
+    };
+
+    final dot = DecoratedBox(
+      decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+      child: const SizedBox.square(dimension: 6),
+    );
+    final text = Text(
+      message,
+      style: AppTextStyle.footnote
+          .of(context, emphasized: tone == NoticeTone.warning)
+          .copyWith(color: fg, height: 1.4),
+    );
+
+    final Widget content;
+    if (action case final trailingAction?) {
+      content = LayoutBuilder(
+        builder: (context, constraints) {
+          final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+          final inlineThreshold = textScale > 1.15 ? 460.0 : 380.0;
+          if (constraints.maxWidth >= inlineThreshold) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              spacing: AppSpacing.md,
+              children: [
+                dot,
+                Expanded(child: text),
+                trailingAction,
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            spacing: AppSpacing.sm,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: AppSpacing.sm,
+                children: [
+                  Padding(padding: const EdgeInsets.only(top: 6), child: dot),
+                  Expanded(child: text),
+                ],
+              ),
+              Align(alignment: Alignment.centerRight, child: trailingAction),
+            ],
+          );
+        },
+      );
+    } else {
+      content = Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        spacing: AppSpacing.sm,
+        children: [
+          dot,
+          Expanded(child: text),
+        ],
+      );
+    }
+
+    return DecoratedBox(
+      decoration: ShapeDecoration(color: bg, shape: AppShape.md),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm + 2,
+        ),
+        child: content,
       ),
     );
   }

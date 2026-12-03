@@ -3,11 +3,15 @@ import 'dart:async';
 import 'package:driftless/src/rust/api.dart';
 import 'package:driftless/src/ui/appearance_state.dart';
 import 'package:driftless/src/ui/appearance_view.dart';
+import 'package:driftless/src/ui/device_merge.dart';
 import 'package:driftless/src/ui/diagnostics_view.dart';
+import 'package:driftless/src/ui/firewall_card.dart';
 import 'package:driftless/src/ui/glyphs.dart';
 import 'package:driftless/src/ui/l10n.dart';
 import 'package:driftless/src/ui/reverse_transfer_card.dart';
+import 'package:driftless/src/ui/role_switch_bar.dart';
 import 'package:driftless/src/ui/settings_view.dart';
+import 'package:driftless/src/ui/transport_mode_switch.dart';
 import 'package:driftless/src/ui/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -54,11 +58,16 @@ FfiEngineSnapshot _snapshot({
   double rttMs = 2,
   String? peerName,
   String? peerAddr,
+  String transportMode = 'udp',
+  List<String> usbReverseReady = const [],
+  String? usbReverseError,
   FfiAwaitingPair? awaitingPairConfirmation,
 }) => FfiEngineSnapshot(
   instanceId: BigInt.from(42),
   state: state,
   platform: platform,
+  usbReverseReady: usbReverseReady,
+  usbReverseError: usbReverseError,
   packetsReceived: BigInt.from(packetsReceived),
   packetsLost: BigInt.from(packetsLost),
   outOfOrder: BigInt.from(outOfOrder),
@@ -72,7 +81,7 @@ FfiEngineSnapshot _snapshot({
   reconnectAttempt: 0,
   playbackMuted: false,
   role: role ?? (platform == 'android' ? 'receiver' : 'sender'),
-  transportMode: 'udp',
+  transportMode: transportMode,
   captureMode: captureMode,
   srcSampleRate: srcSampleRate,
   dstSampleRate: 48000,
@@ -182,9 +191,13 @@ void main() {
       String? revoked;
       String? captureChanged;
       bool? muteChanged;
+      String? defaultRoleChanged;
+      bool? autoEnterChanged;
 
       Widget buildSettings({
         required bool streaming,
+        String defaultRole = '',
+        bool autoEnterRole = true,
         String captureMode = 'process_loopback',
       }) => _wrap(
         size: const Size(1280, 900),
@@ -198,8 +211,8 @@ void main() {
           busy: false,
           isReceiverRunning: false,
           isSenderRunning: streaming,
-          autoConnectTrusted: true,
-          autoStartReceiverOnLaunch: false,
+          defaultRole: defaultRole,
+          autoEnterRole: autoEnterRole,
           autoReconnect: true,
           muteLocalOnStream: true,
           closeToTray: true,
@@ -221,8 +234,8 @@ void main() {
           selectedDeviceId: 'ep-1',
           loadingEndpoints: false,
           appearanceSummary: '跟随系统 · 天蓝 · 标准玻璃',
-          onAutoConnectTrustedChanged: (_) {},
-          onAutoStartReceiverOnLaunchChanged: (_) {},
+          onDefaultRoleChanged: (r) => defaultRoleChanged = r,
+          onAutoEnterRoleChanged: (v) => autoEnterChanged = v,
           onAutoReconnectChanged: (_) {},
           onMuteLocalOnStreamChanged: (v) => muteChanged = v,
           onCloseToTrayChanged: (_) {},
@@ -263,6 +276,25 @@ void main() {
       expect(find.textContaining('关闭主窗口后隐藏至系统托盘'), findsNothing);
       expect(find.text('推流中已锁定'), findsNothing);
       expect(find.text('仅系统内录生效'), findsNothing);
+
+      // Default role 3-way control + unified 启动时自动进入 toggle
+      expect(find.text('默认角色'), findsOneWidget);
+      expect(find.text('跟随设备'), findsOneWidget);
+      expect(find.text('发送'), findsOneWidget);
+      expect(find.text('接收'), findsOneWidget);
+      expect(find.text('启动时自动进入'), findsOneWidget);
+      expect(find.text('启动后自动连接已信任设备'), findsOneWidget);
+
+      await tester.tap(find.text('接收'));
+      await tester.pump();
+      expect(defaultRoleChanged, 'receive');
+
+      await tester.tap(
+        find.bySemanticsLabel('启动时自动进入'),
+        warnIfMissed: false,
+      );
+      await tester.pump();
+      expect(autoEnterChanged, isFalse);
 
       // Trusted peer controls work and meet desktop >= 36 touch target
       final defaultChip = find.text('设为默认');
@@ -359,8 +391,7 @@ void main() {
             busy: false,
             isReceiverRunning: true,
             isSenderRunning: false,
-            autoConnectTrusted: true,
-            autoStartReceiverOnLaunch: true,
+            autoEnterRole: true,
             autoReconnect: true,
             muteLocalOnStream: false,
             closeToTray: true,
@@ -382,8 +413,7 @@ void main() {
             selectedDeviceId: null,
             loadingEndpoints: false,
             appearanceSummary: '深色 · 天蓝 · 标准玻璃',
-            onAutoConnectTrustedChanged: (_) {},
-            onAutoStartReceiverOnLaunchChanged: (_) {},
+            onAutoEnterRoleChanged: (_) {},
             onAutoReconnectChanged: (_) {},
             onMuteLocalOnStreamChanged: (_) {},
             onCloseToTrayChanged: (_) {},
@@ -459,6 +489,89 @@ void main() {
       for (final icon in allNavIcons) {
         expect(icon.color, cs.onSurfaceVariant);
       }
+
+      // Switching Android defaultRole to 'send' disables 启动时自动进入 with helper text.
+      bool? androidAutoEnterChanged;
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(412, 915),
+          textScale: 1.35,
+          child: SettingsView(
+            isAndroid: true,
+            snapshot: _snapshot(state: 'Idle', platform: 'android'),
+            localIps: const ['192.168.31.168'],
+            busy: false,
+            isReceiverRunning: false,
+            isSenderRunning: false,
+            defaultRole: 'send',
+            autoEnterRole: true,
+            autoReconnect: true,
+            muteLocalOnStream: false,
+            closeToTray: true,
+            launchAtStartup: false,
+            pauseOnNoisy: true,
+            multiDevicePolicy: 'reject_busy',
+            preferredPeerPubkey: null,
+            deviceNameController: nameCtrl,
+            trustedPeers: [peer],
+            discoveredReceivers: const [],
+            receiverPortController: portCtrl,
+            targetBufferMs: 24,
+            adaptiveJitterEnabled: true,
+            receiverTryExclusive: false,
+            captureMode: 'process_loopback',
+            sampleFormat: 's24',
+            redundancyMode: 'auto',
+            endpoints: const [],
+            selectedDeviceId: null,
+            loadingEndpoints: false,
+            appearanceSummary: '深色 · 天蓝 · 标准玻璃',
+            onDefaultRoleChanged: (_) {},
+            onAutoEnterRoleChanged: (v) => androidAutoEnterChanged = v,
+            onAutoReconnectChanged: (_) {},
+            onMuteLocalOnStreamChanged: (_) {},
+            onCloseToTrayChanged: (_) {},
+            onLaunchAtStartupChanged: (_) {},
+            onPauseOnNoisyChanged: (_) {},
+            onMultiDevicePolicyChanged: (_) {},
+            onSaveDeviceName: () {},
+            onTogglePreferredPeer: (_) {},
+            onRevokeTrustedPeer: (_) {},
+            onReceiverPortChanged: (_) {},
+            onBufferPresetChanged: (_) {},
+            onAdaptiveJitterChanged: (_) {},
+            onTryExclusiveChanged: (_) {},
+            onRefreshIps: () {},
+            onCaptureModeChanged: (_) {},
+            onDeviceChanged: (_) {},
+            onRefreshEndpoints: () {},
+            onSampleFormatChanged: (_) {},
+            onRedundancyModeChanged: (_) {},
+            onOpenAppearance: () {},
+            onOpenDiagnostics: () {},
+            aboutSummary: 'v0.0.0-dev',
+            onOpenAbout: () {},
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('默认角色'), findsOneWidget);
+      expect(find.text('启动时自动进入'), findsOneWidget);
+      expect(find.text('Android 发送每次需要系统授权，不会自动开始'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SettingsView),
+          matching: find.byType(Opacity),
+        ),
+        findsNothing,
+      );
+      await tester.tap(
+        find.bySemanticsLabel('启动时自动进入'),
+        warnIfMissed: false,
+      );
+      await tester.pump();
+      expect(androidAutoEnterChanged, isNull);
     },
   );
 
@@ -560,6 +673,8 @@ void main() {
       expect(find.byType(KeyValueRow), findsWidgets);
       expect(find.text('延迟构成'), findsOneWidget);
       expect(find.text('导出延迟记录'), findsNothing);
+      expect(find.byType(ReverseTransferCard), findsNothing);
+      expect(find.text('实验功能：反向传输'), findsNothing);
 
       await tester.pumpWidget(
         buildDiag(probeSummary: '{"sample_rate":48000}', active: true),
@@ -859,58 +974,39 @@ void main() {
   );
 
   testWidgets(
-    'DiagnosticsView experimental reverse transfer card handles Windows receiver states and sender conflict',
+    'ReverseTransferCard Windows receive dashboard handles receiver states, metrics, and sender conflict without experimental copy',
     (tester) async {
-      final udpPort = TextEditingController(text: '19480');
       final receiverPort = TextEditingController(text: '19480');
-      addTearDown(() {
-        udpPort.dispose();
-        receiverPort.dispose();
-      });
+      addTearDown(receiverPort.dispose);
 
       var toggleCount = 0;
 
-      Widget buildWinDiag(FfiEngineSnapshot snap) => _wrap(
+      Widget buildWinReceive(FfiEngineSnapshot snap) => _wrap(
         size: const Size(1280, 960),
-        child: DiagnosticsView(
+        child: ReverseTransferCard(
           isAndroid: false,
           snapshot: snap,
-          instanceId: BigInt.from(42),
           localIps: const ['192.168.31.10', '10.0.0.8'],
-          networkError: null,
-          probeTryExclusive: false,
-          audioProbeBusy: false,
-          audioProbeError: null,
-          udpPortController: udpPort,
-          udpMessage: null,
           receiverPortController: receiverPort,
-          onRefreshNetwork: () {},
-          onProbeTryExclusiveChanged: (_) {},
-          onRunAudioProbe: () {},
-          onStartUdpProbe: () {},
-          onStopUdpProbe: () {},
-          onExportLatencyTrace: () async => '',
-          onToggleReverseReceiver: () => toggleCount++,
+          onToggleReceiver: () => toggleCount++,
         ),
       );
 
       await tester.binding.setSurfaceSize(const Size(1280, 960));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      // 1) Idle: shows copy, port, local IPs, status 已停止, and enabled 让此电脑接收
-      await tester.pumpWidget(buildWinDiag(_snapshot(state: 'Idle')));
+      // 1) Idle: no experimental label, shows hero IP:port, port field, local IPs, and enabled 开启接收
+      await tester.pumpWidget(buildWinReceive(_snapshot(state: 'Idle')));
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.text('实验功能：反向传输'), findsOneWidget);
-      expect(
-        find.text('让平板把正在播放的声音或测试音发送到电脑，验证反向传输效果。'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('实验功能'), findsNothing);
       expect(find.text('声源'), findsNothing);
       expect(find.text('已停止'), findsAtLeastNWidgets(1));
-      expect(find.text('192.168.31.10'), findsAtLeastNWidgets(2));
+      expect(find.text('192.168.31.10'), findsAtLeastNWidgets(1));
+      expect(find.byType(HeroStatusBackdrop), findsOneWidget);
+      expect(find.byType(MetricTile), findsNWidgets(4));
 
-      final startBtn = find.text('让此电脑接收');
+      final startBtn = find.bySemanticsLabel('开启接收');
       expect(startBtn, findsOneWidget);
       await tester.ensureVisible(startBtn);
       await tester.tap(startBtn);
@@ -918,26 +1014,26 @@ void main() {
       expect(toggleCount, 1);
 
       // 2) Blocked while Windows sender is running: disabled + hint 请先停止推流
-      await tester.pumpWidget(buildWinDiag(_snapshot(state: 'Sending')));
+      await tester.pumpWidget(buildWinReceive(_snapshot(state: 'Sending')));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('请先停止推流'), findsOneWidget);
-      await tester.ensureVisible(find.text('让此电脑接收'));
-      await tester.tap(find.text('让此电脑接收'), warnIfMissed: false);
+      await tester.ensureVisible(find.bySemanticsLabel('开启接收'));
+      await tester.tap(find.bySemanticsLabel('开启接收'), warnIfMissed: false);
       await tester.pump();
       expect(toggleCount, 1);
 
-      // 3) ReceivingWaiting: shows 等待平板连接 and 停止接收
+      // 3) ReceivingWaiting: shows 等待设备连接 and 停止接收
       await tester.pumpWidget(
-        buildWinDiag(_snapshot(state: 'ReceivingWaiting', role: 'receiver')),
+        buildWinReceive(_snapshot(state: 'ReceivingWaiting', role: 'receiver')),
       );
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('等待平板连接'), findsOneWidget);
-      expect(find.text('停止接收'), findsOneWidget);
+      expect(find.text('等待设备连接'), findsOneWidget);
+      expect(find.bySemanticsLabel('停止接收'), findsOneWidget);
       expect(find.text('接收中不可修改'), findsOneWidget);
 
       // 4) ReceivingStreaming: shows 正在播放, peer, underruns, output, jitter & E2E latency
       await tester.pumpWidget(
-        buildWinDiag(
+        buildWinReceive(
           _snapshot(
             state: 'ReceivingStreaming',
             role: 'receiver',
@@ -951,30 +1047,57 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
       final winCard = find.byType(ReverseTransferCard);
-      expect(find.descendant(of: winCard, matching: find.text('正在播放')), findsOneWidget);
-      expect(find.descendant(of: winCard, matching: find.text('Xiaomi Pad')), findsOneWidget);
-      expect(find.descendant(of: winCard, matching: find.text('欠载')), findsOneWidget);
-      expect(find.descendant(of: winCard, matching: find.text('3')), findsOneWidget);
-      expect(find.descendant(of: winCard, matching: find.text('输出延迟')), findsOneWidget);
-      expect(find.descendant(of: winCard, matching: find.text('9.4 ms')), findsOneWidget);
-      expect(find.descendant(of: winCard, matching: find.text('抖动缓冲')), findsOneWidget);
-      expect(find.descendant(of: winCard, matching: find.text('14.2 ms')), findsOneWidget);
-      expect(find.descendant(of: winCard, matching: find.text('预估端到端')), findsOneWidget);
-      expect(find.descendant(of: winCard, matching: find.text('26.8 ms')), findsOneWidget);
+      expect(
+        find.descendant(of: winCard, matching: find.text('正在播放')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: winCard, matching: find.text('Xiaomi Pad')),
+        findsAtLeastNWidgets(1),
+      );
+      expect(
+        find.descendant(of: winCard, matching: find.text('欠载')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: winCard, matching: find.text('3')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: winCard, matching: find.text('输出延迟')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: winCard, matching: find.text('9.4 ms')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: winCard, matching: find.text('抖动缓冲')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: winCard, matching: find.text('14.2 ms')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: winCard, matching: find.text('预估端到端')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: winCard, matching: find.text('26.8 ms')),
+        findsOneWidget,
+      );
 
-      await tester.ensureVisible(find.text('停止接收'));
-      await tester.tap(find.text('停止接收'));
+      await tester.ensureVisible(find.bySemanticsLabel('停止接收'));
+      await tester.tap(find.bySemanticsLabel('停止接收'));
       await tester.pump();
       expect(toggleCount, 2);
     },
   );
 
   testWidgets(
-    'DiagnosticsView experimental reverse transfer card handles Android source selection, sender-only metrics, receiver conflict, and 360px light/dark layouts',
+    'ReverseTransferCard Android send dashboard handles source selection, sender-only metrics, receiver conflict, and 360px light/dark layouts',
     (tester) async {
-      final udpPort = TextEditingController(text: '19480');
-      addTearDown(udpPort.dispose);
-
       const pc = FfiDiscoveredReceiver(
         fullname: 'Studio-PC._driftless._tcp.local.',
         name: 'Studio PC',
@@ -989,7 +1112,7 @@ void main() {
       (FfiDiscoveredReceiver, ReverseAudioSource)? startedArgs;
       var stopCalls = 0;
 
-      Widget buildAndroidDiag({
+      Widget buildAndroidSend({
         required FfiEngineSnapshot snap,
         List<FfiDiscoveredReceiver> receivers = const [],
         String? activePubkey,
@@ -1002,31 +1125,18 @@ void main() {
         size: size,
         textScale: textScale,
         brightness: brightness,
-        child: DiagnosticsView(
+        child: ReverseTransferCard(
           isAndroid: true,
           snapshot: snap,
-          instanceId: BigInt.from(42),
           localIps: const ['192.168.31.168'],
-          networkError: null,
-          probeTryExclusive: false,
-          audioProbeBusy: false,
-          audioProbeError: null,
-          udpPortController: udpPort,
-          udpMessage: null,
           discoveredReceivers: receivers,
-          activeReverseTargetPubkey: activePubkey,
-          reverseSource: selectedSource,
-          onReverseSourceChanged: onSourceChanged,
-          onRefreshNetwork: () {},
-          onProbeTryExclusiveChanged: (_) {},
-          onRunAudioProbe: () {},
-          onStartUdpProbe: () {},
-          onStopUdpProbe: () {},
-          onExportLatencyTrace: () async => '',
-          onStartReverseSender: (r, s) => startedArgs = (r, s),
-          onStopReverseSender: () => stopCalls++,
-          onRefreshReverseDiscovery: () {},
-          onEnsureReverseDiscovery: () => ensureDiscoveryCalls++,
+          activeTargetPubkey: activePubkey,
+          selectedSource: selectedSource,
+          onSourceChanged: onSourceChanged,
+          onStartSender: (r, s) => startedArgs = (r, s),
+          onStopSender: () => stopCalls++,
+          onRefreshDiscovery: () {},
+          onEnsureDiscovery: () => ensureDiscoveryCalls++,
         ),
       );
 
@@ -1039,7 +1149,7 @@ void main() {
 
       // 1) Empty discovered list on 360px phone triggers discovery, defaults to 平板声音 with hint
       await tester.pumpWidget(
-        buildAndroidDiag(
+        buildAndroidSend(
           snap: _snapshot(state: 'Idle', platform: 'android'),
           receivers: const [],
         ),
@@ -1047,26 +1157,39 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(ensureDiscoveryCalls, 1);
-      expect(find.descendant(of: cardFinder, matching: find.text('声源')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('测试音')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('平板声音')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text(playbackHint)), findsOneWidget);
+      expect(find.textContaining('实验功能'), findsNothing);
       expect(
-        find.text('没有发现可接收的电脑，请在电脑端打开 Driftless 并开启‘让此电脑接收’'),
+        find.descendant(of: cardFinder, matching: find.text('声源')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('测试音')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('平板声音')),
+        findsAtLeastNWidgets(1),
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text(playbackHint)),
+        findsOneWidget,
+      );
+      expect(
+        find.text('没有发现可接收的电脑，请在电脑端打开 Driftless 并切换至「接收」开启接收'),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
 
-      // 2) Receiver running on Android: disables send and shows 请先在仪表盘停止接收
+      // 2) Receiver running on Android: disables send and shows 请先停止接收
       await tester.pumpWidget(
-        buildAndroidDiag(
+        buildAndroidSend(
           snap: _snapshot(state: 'ReceivingWaiting', platform: 'android'),
           receivers: const [pc],
         ),
       );
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.text('请先在仪表盘停止接收'), findsOneWidget);
+      expect(find.text('请先停止接收'), findsOneWidget);
       expect(find.text('Studio PC'), findsOneWidget);
       expect(find.text('192.168.31.10:19480'), findsOneWidget);
       await tester.ensureVisible(find.text('发送声音'));
@@ -1076,7 +1199,7 @@ void main() {
 
       // 3) Idle with discovered PC: default source is 平板声音, switching to 测试音 hides hint
       await tester.pumpWidget(
-        buildAndroidDiag(
+        buildAndroidSend(
           snap: _snapshot(state: 'Idle', platform: 'android'),
           receivers: const [pc],
         ),
@@ -1103,7 +1226,7 @@ void main() {
       // 4) Sending android_playback: status shows 正在发送平板声音, hides receiver-only rows;
       //    light mode + 1.35x scale at 360px
       await tester.pumpWidget(
-        buildAndroidDiag(
+        buildAndroidSend(
           snap: _snapshot(
             state: 'Sending',
             platform: 'android',
@@ -1127,20 +1250,59 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.descendant(of: cardFinder, matching: find.text('正在发送平板声音')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('停止')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('目标电脑')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('采集采样率')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('48 kHz')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('已发包')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('3450')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('网络往返')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('4.2 ms')), findsOneWidget);
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('正在发送平板声音')),
+        findsAtLeastNWidgets(1),
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('停止')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('目标电脑')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('采集采样率')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('48 kHz')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('已发包')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('3450')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('网络往返')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('4.2 ms')),
+        findsOneWidget,
+      );
       // Receiver-only rows must not appear in sender card
-      expect(find.descendant(of: cardFinder, matching: find.text('欠载')), findsNothing);
-      expect(find.descendant(of: cardFinder, matching: find.text('输出延迟')), findsNothing);
-      expect(find.descendant(of: cardFinder, matching: find.text('抖动缓冲')), findsNothing);
-      expect(find.descendant(of: cardFinder, matching: find.text('预估端到端')), findsNothing);
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('欠载')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('输出延迟')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('抖动缓冲')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('预估端到端')),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
 
       await tester.ensureVisible(find.text('停止'));
@@ -1150,7 +1312,7 @@ void main() {
 
       // 5) Sending test_tone & Reconnecting: status shows 正在发送测试音 / 正在重连, no receiver rows
       await tester.pumpWidget(
-        buildAndroidDiag(
+        buildAndroidSend(
           snap: _snapshot(
             state: 'Sending',
             platform: 'android',
@@ -1169,14 +1331,29 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.descendant(of: cardFinder, matching: find.text('正在发送测试音')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('欠载')), findsNothing);
-      expect(find.descendant(of: cardFinder, matching: find.text('输出延迟')), findsNothing);
-      expect(find.descendant(of: cardFinder, matching: find.text('抖动缓冲')), findsNothing);
-      expect(find.descendant(of: cardFinder, matching: find.text('预估端到端')), findsNothing);
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('正在发送测试音')),
+        findsAtLeastNWidgets(1),
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('欠载')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('输出延迟')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('抖动缓冲')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('预估端到端')),
+        findsNothing,
+      );
 
       await tester.pumpWidget(
-        buildAndroidDiag(
+        buildAndroidSend(
           snap: _snapshot(
             state: 'Reconnecting',
             platform: 'android',
@@ -1193,15 +1370,30 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.descendant(of: cardFinder, matching: find.text('正在重连')), findsOneWidget);
-      expect(find.descendant(of: cardFinder, matching: find.text('欠载')), findsNothing);
-      expect(find.descendant(of: cardFinder, matching: find.text('输出延迟')), findsNothing);
-      expect(find.descendant(of: cardFinder, matching: find.text('抖动缓冲')), findsNothing);
-      expect(find.descendant(of: cardFinder, matching: find.text('预估端到端')), findsNothing);
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('正在重连')),
+        findsAtLeastNWidgets(1),
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('欠载')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('输出延迟')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('抖动缓冲')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: cardFinder, matching: find.text('预估端到端')),
+        findsNothing,
+      );
 
       // 6) Awaiting pairing on PC shows SAS code and allows stopping
       await tester.pumpWidget(
-        buildAndroidDiag(
+        buildAndroidSend(
           snap: _snapshot(
             state: 'Idle',
             platform: 'android',
@@ -1216,9 +1408,122 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.textContaining('482-915'), findsOneWidget);
+      expect(find.textContaining('482-915'), findsAtLeastNWidgets(1));
       expect(find.text('等待电脑确认'), findsOneWidget);
       expect(find.text('停止'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DashboardRoleBar switches when idle, locks while running on both platforms, and respects touch targets',
+    (tester) async {
+      String? switchedTo;
+
+      Widget buildBar({
+        required bool isAndroid,
+        required String role,
+        required FfiEngineSnapshot snapshot,
+        required Size size,
+        bool busy = false,
+      }) => _wrap(
+        size: size,
+        textScale: 1.35,
+        child: DashboardRoleBar(
+          role: role,
+          isAndroid: isAndroid,
+          snapshot: snapshot,
+          busy: busy,
+          onRoleChanged: (next) => switchedTo = next,
+        ),
+      );
+
+      // Windows desktop idle: 36px touch target, switches to receive
+      await tester.binding.setSurfaceSize(const Size(900, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        buildBar(
+          isAndroid: false,
+          role: 'send',
+          snapshot: _snapshot(state: 'Idle', platform: 'windows'),
+          size: const Size(900, 600),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+
+      final receivePressDesktop = find
+          .ancestor(of: find.text('接收'), matching: find.byType(PressSurface))
+          .first;
+      expect(
+        tester.getSize(receivePressDesktop).height,
+        greaterThanOrEqualTo(36),
+      );
+      await tester.tap(find.text('接收'));
+      await tester.pump();
+      expect(switchedTo, 'receive');
+
+      // Windows sending active: locked with hint, tap does not fire
+      switchedTo = null;
+      await tester.pumpWidget(
+        buildBar(
+          isAndroid: false,
+          role: 'send',
+          snapshot: _snapshot(state: 'Sending', platform: 'windows'),
+          size: const Size(900, 600),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('发送运行中 · 请先停止当前连接再切换'), findsOneWidget);
+      await tester.tap(find.text('接收'));
+      await tester.pump();
+      expect(switchedTo, isNull);
+
+      // Android mobile idle: 44dp touch target, switches to send
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      await tester.pumpWidget(
+        buildBar(
+          isAndroid: true,
+          role: 'receive',
+          snapshot: _snapshot(state: 'Idle', platform: 'android'),
+          size: const Size(390, 844),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      final sendPressMobile = find
+          .ancestor(of: find.text('发送'), matching: find.byType(PressSurface))
+          .first;
+      expect(tester.getSize(sendPressMobile).height, greaterThanOrEqualTo(44));
+      await tester.tap(find.text('发送'));
+      await tester.pump();
+      expect(switchedTo, 'send');
+
+      // Android receiving active & UDP probe active: locked with clear hints
+      switchedTo = null;
+      await tester.pumpWidget(
+        buildBar(
+          isAndroid: true,
+          role: 'receive',
+          snapshot: _snapshot(state: 'ReceivingStreaming', platform: 'android'),
+          size: const Size(390, 844),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('接收运行中 · 请先停止当前连接再切换'), findsOneWidget);
+      await tester.tap(find.text('发送'));
+      await tester.pump();
+      expect(switchedTo, isNull);
+
+      await tester.pumpWidget(
+        buildBar(
+          isAndroid: true,
+          role: 'receive',
+          snapshot: _snapshot(state: 'UdpProbeReceiving', platform: 'android'),
+          size: const Size(390, 844),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('UDP 探针运行中 · 请先停止探针再切换'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1338,14 +1643,15 @@ void main() {
 
       // 1) Default 平板声音: startPlaybackCapture -> startAudioSender(android_playback), then stop: stopEngine -> stopPlaybackCapture
       await tester.tap(find.text('发送声音'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
 
       expect(calls, [
         'startPlaybackCapture',
         'startAudioSender(android_playback,f32,off)',
       ]);
       expect(banners.last.level, BannerLevel.success);
-      expect(find.text('正在发送平板声音'), findsOneWidget);
+      expect(find.text('正在发送平板声音'), findsAtLeastNWidgets(1));
 
       calls.clear();
       await tester.tap(find.text('停止'));
@@ -1408,10 +1714,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       await tester.tap(find.text('发送测试音'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
 
       expect(calls, ['startAudioSender(test_tone,f32,off)']);
-      expect(find.text('正在发送测试音'), findsOneWidget);
+      expect(find.text('正在发送测试音'), findsAtLeastNWidgets(1));
 
       calls.clear();
       await tester.tap(find.text('停止'));
@@ -1422,10 +1729,11 @@ void main() {
       // 5) Unexpected mid-stream revocation releases playback capture and surfaces lastError banner
       calls.clear();
       banners.clear();
-      await tester.tap(find.text('平板声音'));
+      await tester.tap(find.text('平板声音').last);
       await tester.pump(const Duration(milliseconds: 200));
       await tester.tap(find.text('发送声音'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
 
       calls.clear();
       banners.clear();
@@ -1437,6 +1745,1061 @@ void main() {
       expect(banners, hasLength(1));
       expect(banners.single.message, '屏幕录制授权已被系统收回');
       expect(banners.single.level, BannerLevel.warning);
+    },
+  );
+
+  testWidgets(
+    'TransportModeSwitch handles immediate, pre-selected, unavailable, active, and locked states with touch targets',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(600, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      var usbTaps = 0;
+      var lanTaps = 0;
+      DeviceTransportMode? changedTo;
+
+      // 1) Immediate mode (dashboard): idle both available
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(600, 400),
+          child: Center(
+            child: TransportModeSwitch(
+              usbAvailable: true,
+              lanAvailable: true,
+              onUsb: () => usbTaps++,
+              onLan: () => lanTaps++,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        tester.getSize(
+          find.ancestor(of: find.text('有线'), matching: find.byType(PressSurface)).first,
+        ).height,
+        greaterThanOrEqualTo(36),
+      );
+      await tester.tap(find.text('有线'));
+      await tester.tap(find.text('无线'));
+      expect(usbTaps, 1);
+      expect(lanTaps, 1);
+
+      // 2) Active USB mode: tapping 有线 is a no-op, tapping 无线 triggers onLan
+      usbTaps = 0;
+      lanTaps = 0;
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(600, 400),
+          child: Center(
+            child: TransportModeSwitch(
+              usbAvailable: true,
+              lanAvailable: true,
+              active: DeviceTransportMode.usb,
+              isReconnecting: true,
+              onUsb: () => usbTaps++,
+              onLan: () => lanTaps++,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('有线'));
+      await tester.tap(find.text('无线'));
+      expect(usbTaps, 0);
+      expect(lanTaps, 1);
+
+      // 3) Pre-start selection mode (Android 44dp touch target): selected USB -> tap LAN calls onChanged
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(600, 400),
+          child: Center(
+            child: TransportModeSwitch(
+              usbAvailable: true,
+              lanAvailable: true,
+              selected: DeviceTransportMode.usb,
+              minHeight: 44,
+              onChanged: (mode) => changedTo = mode,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        tester.getSize(
+          find.ancestor(of: find.text('无线'), matching: find.byType(PressSurface)).first,
+        ).height,
+        greaterThanOrEqualTo(44),
+      );
+      await tester.tap(find.text('有线'));
+      expect(changedTo, isNull);
+      await tester.tap(find.text('无线'));
+      expect(changedTo, DeviceTransportMode.lan);
+
+      // 4) Locked (`enabled: false`) or unavailable segment blocks taps
+      changedTo = null;
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(600, 400),
+          child: Center(
+            child: TransportModeSwitch(
+              usbAvailable: true,
+              lanAvailable: true,
+              selected: DeviceTransportMode.usb,
+              enabled: false,
+              onChanged: (mode) => changedTo = mode,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('无线'));
+      expect(changedTo, isNull);
+
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(600, 400),
+          child: Center(
+            child: TransportModeSwitch(
+              usbAvailable: false,
+              lanAvailable: true,
+              selected: DeviceTransportMode.lan,
+              onChanged: (mode) => changedTo = mode,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('有线'));
+      expect(changedTo, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ReverseTransferCard Android send handles USB available/unavailable/untrusted/offline trusted PCs and stops probing while sending or hidden',
+    (tester) async {
+      const trustedPc = FfiDiscoveredReceiver(
+        fullname: 'Studio-PC._driftless._tcp.local.',
+        name: 'Studio PC',
+        host: '192.168.31.10',
+        port: 19480,
+        fingerprint: 'AB12-CD34',
+        pubkeyB64: 'pk-studio',
+        trusted: true,
+      );
+      const untrustedPc = FfiDiscoveredReceiver(
+        fullname: 'Guest-PC._driftless._tcp.local.',
+        name: 'Guest PC',
+        host: '192.168.31.11',
+        port: 19480,
+        fingerprint: 'EF56-7890',
+        pubkeyB64: 'pk-guest',
+        trusted: false,
+      );
+      final offlineTrustedPeer = FfiTrustedPeer(
+        pubkeyB64: 'pk-offline',
+        fingerprint: '9988-7766',
+        name: 'Desk PC',
+        pairedAtEpochSecs: BigInt.zero,
+        lastSeenEpochSecs: BigInt.zero,
+      );
+
+      var usbReady = false;
+      var probeCalls = 0;
+      (ReverseSendTarget, ReverseAudioSource)? started;
+
+      Future<bool> probe() async {
+        probeCalls++;
+        return usbReady;
+      }
+
+      Widget buildPanel({
+        required FfiEngineSnapshot snap,
+        bool busy = false,
+        String? activePubkey,
+      }) => _wrap(
+        size: const Size(412, 915),
+        child: ReverseTransferCard(
+          isAndroid: true,
+          snapshot: snap,
+          localIps: const ['192.168.31.168'],
+          discoveredReceivers: const [trustedPc, untrustedPc],
+          trustedPeers: [offlineTrustedPeer],
+          probeUsbReverse: probe,
+          busy: busy,
+          activeTargetPubkey: activePubkey,
+          onStartTarget: (target, source) => started = (target, source),
+          onStopSender: () {},
+          onRefreshDiscovery: () {},
+        ),
+      );
+
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // 1) USB unavailable: no USB switch, offline trusted PC hidden, tap sends over LAN
+      await tester.pumpWidget(
+        buildPanel(snap: _snapshot(state: 'Idle', platform: 'android')),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(probeCalls, 1);
+      expect(find.byType(TransportModeSwitch), findsNothing);
+      expect(find.text('Desk PC'), findsNothing);
+      expect(find.text('Studio PC'), findsOneWidget);
+      expect(find.text('Guest PC'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('发送声音').first);
+      await tester.tap(find.text('发送声音').first);
+      await tester.pump();
+      expect(
+        started,
+        (const ReverseLanTarget(trustedPc), ReverseAudioSource.androidPlayback),
+      );
+
+      // 2) Probe turns true at next 0.5 Hz tick: trusted discovered PC + offline trusted PC get USB switch; untrusted PC does not
+      usbReady = true;
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(probeCalls, greaterThanOrEqualTo(2));
+      expect(find.text('Desk PC'), findsOneWidget);
+      expect(find.text('USB 直连 · 9988-7766'), findsOneWidget);
+      expect(find.byType(TransportModeSwitch), findsNWidgets(2));
+
+      // Default mode on Studio PC is USB -> tapping 发送声音 starts ReverseUsbLoopbackTarget
+      started = null;
+      await tester.ensureVisible(find.text('发送声音').first);
+      await tester.tap(find.text('发送声音').first);
+      await tester.pump();
+      expect(
+        started,
+        (
+          const ReverseUsbLoopbackTarget(
+            pubkeyB64: 'pk-studio',
+            name: 'Studio PC',
+          ),
+          ReverseAudioSource.androidPlayback,
+        ),
+      );
+
+      // Switch Studio PC to 无线 -> tapping 发送声音 starts ReverseLanTarget
+      started = null;
+      await tester.ensureVisible(find.text('无线').first);
+      await tester.tap(find.text('无线').first);
+      await tester.pump();
+      await tester.tap(find.text('发送声音').first);
+      await tester.pump();
+      expect(
+        started,
+        (const ReverseLanTarget(trustedPc), ReverseAudioSource.androidPlayback),
+      );
+
+      // Offline trusted Desk PC only allows USB -> tapping its 发送声音 starts USB loopback
+      started = null;
+      await tester.ensureVisible(find.text('Desk PC'));
+      await tester.tap(find.text('发送声音').last);
+      await tester.pump();
+      expect(
+        started,
+        (
+          const ReverseUsbLoopbackTarget(
+            pubkeyB64: 'pk-offline',
+            name: 'Desk PC',
+          ),
+          ReverseAudioSource.androidPlayback,
+        ),
+      );
+
+      // 3) While sending over USB: hero & telemetry show USB, switch is locked, probe stops completely
+      await tester.pumpWidget(
+        buildPanel(
+          snap: _snapshot(
+            state: 'Sending',
+            platform: 'android',
+            role: 'sender',
+            transportMode: 'usb_tcp',
+            captureMode: 'AndroidPlayback',
+            peerName: 'Studio PC',
+          ),
+          activePubkey: 'pk-studio',
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final countWhileSending = probeCalls;
+      expect(find.text('USB'), findsAtLeastNWidgets(1));
+      expect(find.text('正在发送平板声音 · USB'), findsOneWidget);
+      expect(find.text('连接方式'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 6));
+      expect(probeCalls, countWhileSending);
+
+      // 4) Busy state also keeps probe stopped
+      await tester.pumpWidget(
+        buildPanel(
+          snap: _snapshot(state: 'Idle', platform: 'android'),
+          busy: true,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 6));
+      expect(probeCalls, countWhileSending);
+
+      // 5) Returning to Idle resumes probing, and removing panel stops probing
+      await tester.pumpWidget(
+        buildPanel(snap: _snapshot(state: 'Idle', platform: 'android')),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(probeCalls, greaterThan(countWhileSending));
+
+      final countBeforeHide = probeCalls;
+      await tester.pumpWidget(
+        _wrap(size: const Size(412, 915), child: const SizedBox.shrink()),
+      );
+      await tester.pump(const Duration(seconds: 6));
+      expect(probeCalls, countBeforeHide);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ReverseSenderController starts USB loopback with trusted pubkey and rolls back capture on identity mismatch',
+    (tester) async {
+      final calls = <String>[];
+      final banners = <({String message, BannerLevel level})>[];
+      Object? loopbackError;
+
+      final controller = ReverseSenderController(
+        startPlaybackCapture: () async {
+          calls.add('startPlaybackCapture');
+          return 48000;
+        },
+        stopPlaybackCapture: () async {
+          calls.add('stopPlaybackCapture');
+        },
+        startAudioSender:
+            ({
+              required targetHost,
+              required port,
+              required captureMode,
+              required sampleFormat,
+              expectedPeerPubkeyB64,
+              required redundancyMode,
+            }) async {
+              calls.add('startAudioSender');
+            },
+        startLoopbackAudioSender:
+            ({
+              required captureMode,
+              required sampleFormat,
+              required expectedPeerPubkeyB64,
+            }) async {
+              calls.add(
+                'startLoopbackAudioSender($captureMode,$sampleFormat,$expectedPeerPubkeyB64)',
+              );
+              if (loopbackError != null) throw loopbackError;
+            },
+        stopEngine: () async => calls.add('stopEngine'),
+        onBanner: (message, {required level}) =>
+            banners.add((message: message, level: level)),
+      );
+
+      const usbTarget = ReverseUsbLoopbackTarget(
+        pubkeyB64: 'pk-studio',
+        name: 'Studio PC',
+      );
+
+      // 1) Success with android_playback over USB
+      final ok = await controller.start(
+        target: usbTarget,
+        source: ReverseAudioSource.androidPlayback,
+        switching: false,
+      );
+      expect(ok, isTrue);
+      expect(calls, [
+        'startPlaybackCapture',
+        'startLoopbackAudioSender(android_playback,f32,pk-studio)',
+      ]);
+      expect(banners.last.level, BannerLevel.success);
+      expect(banners.last.message, contains('USB'));
+
+      // 2) Mismatched-identity error rolls back playback capture and shows engine message
+      calls.clear();
+      banners.clear();
+      loopbackError = '接收端身份公钥不匹配，已中止连接';
+      final mismatchOk = await controller.start(
+        target: usbTarget,
+        source: ReverseAudioSource.androidPlayback,
+        switching: false,
+      );
+      expect(mismatchOk, isFalse);
+      expect(calls, [
+        'startPlaybackCapture',
+        'startLoopbackAudioSender(android_playback,f32,pk-studio)',
+        'stopPlaybackCapture',
+      ]);
+      expect(banners.last.level, BannerLevel.warning);
+      expect(banners.last.message, contains('接收端身份公钥不匹配，已中止连接'));
+
+      // 3) testTone over USB skips playback capture
+      calls.clear();
+      banners.clear();
+      loopbackError = null;
+      final toneOk = await controller.start(
+        target: usbTarget,
+        source: ReverseAudioSource.testTone,
+        switching: false,
+      );
+      expect(toneOk, isTrue);
+      expect(calls, ['startLoopbackAudioSender(test_tone,f32,pk-studio)']);
+    },
+  );
+
+  testWidgets(
+    'ReverseTransferCard Windows receive displays USB ready/error/hint rows, USB active tag without selector, and rejects port 19482',
+    (tester) async {
+      final portCtrl = TextEditingController(text: '19480');
+      addTearDown(portCtrl.dispose);
+
+      var toggles = 0;
+
+      Widget buildWin(FfiEngineSnapshot snap) => _wrap(
+        size: const Size(1280, 900),
+        child: ReverseTransferCard(
+          isAndroid: false,
+          snapshot: snap,
+          localIps: const ['192.168.31.10'],
+          receiverPortController: portCtrl,
+          usbDevices: const [
+            FfiUsbDevice(
+              serial: 'SER-1',
+              model: '23046RP50C',
+              state: 'device',
+              knownName: '平板 A',
+              lanIps: [],
+            ),
+            FfiUsbDevice(
+              serial: 'SER-2',
+              model: 'Pixel Tablet',
+              state: 'device',
+              lanIps: [],
+            ),
+          ],
+          usbDeviceNames: const {'SER-1': '客厅平板'},
+          onToggleReceiver: () => toggles++,
+        ),
+      );
+
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // 1) Idle: no USB hint row; entering reserved port 19482 shows warning and disables start
+      await tester.pumpWidget(buildWin(_snapshot(state: 'Idle')));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('用数据线连接平板并开启 USB 调试，即可走 USB'), findsNothing);
+      expect(find.byType(TransportModeSwitch), findsNothing);
+
+      portCtrl.text = '19482';
+      await tester.pump();
+      expect(find.text('19482 被 USB 通道保留，请换一个端口'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('开启接收'), warnIfMissed: false);
+      await tester.pump();
+      expect(toggles, 0);
+
+      portCtrl.text = '19480';
+      await tester.pump();
+      expect(find.text('19482 被 USB 通道保留，请换一个端口'), findsNothing);
+
+      // 2) ReceivingWaiting without USB device or error: shows one-line hint
+      await tester.pumpWidget(
+        buildWin(_snapshot(state: 'ReceivingWaiting', role: 'receiver')),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('USB 连接'), findsOneWidget);
+      expect(find.text('用数据线连接平板并开启 USB 调试，即可走 USB'), findsOneWidget);
+      expect(find.byType(TransportModeSwitch), findsNothing);
+
+      // 3) ReceivingWaiting with usbReverseError: shows quiet warning with plain prefix
+      await tester.pumpWidget(
+        buildWin(
+          _snapshot(
+            state: 'ReceivingWaiting',
+            role: 'receiver',
+            usbReverseError: '未找到 adb 服务',
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('USB 通道暂不可用：未找到 adb 服务'), findsOneWidget);
+
+      // 4) ReceivingWaiting with usbReverseReady: resolves serials via usbDeviceNames -> knownName -> model -> serial
+      await tester.pumpWidget(
+        buildWin(
+          _snapshot(
+            state: 'ReceivingWaiting',
+            role: 'receiver',
+            usbReverseReady: const ['SER-1', 'SER-2', 'SER-3'],
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(
+        find.text('USB 已就绪 · 客厅平板、Pixel Tablet、SER-3'),
+        findsOneWidget,
+      );
+
+      // 5) ReceivingStreaming over USB: hero & metrics show USB tag instead of 局域网, still no transport selector
+      await tester.pumpWidget(
+        buildWin(
+          _snapshot(
+            state: 'ReceivingStreaming',
+            role: 'receiver',
+            transportMode: 'usb_tcp',
+            peerName: '客厅平板',
+            usbReverseReady: const ['SER-1'],
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('USB'), findsNWidgets(2));
+      expect(find.text('局域网'), findsNothing);
+      expect(find.text('USB 已就绪 · 客厅平板'), findsOneWidget);
+      expect(find.byType(TransportModeSwitch), findsNothing);
+
+      // 6) ReceivingStreaming over LAN: hero & metrics show 局域网 instead of USB tag
+      await tester.pumpWidget(
+        buildWin(
+          _snapshot(
+            state: 'ReceivingStreaming',
+            role: 'receiver',
+            transportMode: 'udp',
+            peerName: '客厅平板',
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('局域网'), findsNWidgets(2));
+      expect(find.text('USB'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DiagnosticsView firewall card renders all verdicts, profile chips, placement before UDP probe, checks once without polling, and hides on Android',
+    (tester) async {
+      final udpPort = TextEditingController(text: '19480');
+      addTearDown(udpPort.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(1280, 960));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // 1) Android hides the card completely and never invokes checkFirewall
+      var androidCheckCalls = 0;
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(1280, 960),
+          child: DiagnosticsView(
+            snapshot: _snapshot(platform: 'android'),
+            instanceId: BigInt.from(42),
+            localIps: const ['192.168.31.168'],
+            networkError: null,
+            probeTryExclusive: false,
+            audioProbeBusy: false,
+            audioProbeError: null,
+            udpPortController: udpPort,
+            udpMessage: null,
+            onRefreshNetwork: () {},
+            onProbeTryExclusiveChanged: (_) {},
+            onRunAudioProbe: () {},
+            onStartUdpProbe: () {},
+            onStopUdpProbe: () {},
+            onExportLatencyTrace: () async => '',
+            onCheckFirewall: () async {
+              androidCheckCalls++;
+              return const FfiFirewallStatus(
+                verdict: 'unsupported',
+                exePath: '',
+                profiles: [],
+              );
+            },
+            onFixFirewall: () async =>
+                const FfiFirewallFixResult(outcome: 'failed'),
+            onRemoveFirewallRule: () async =>
+                const FfiFirewallFixResult(outcome: 'failed'),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('入站防火墙'), findsNothing);
+      expect(androidCheckCalls, 0);
+
+      // 2) Windows: verify placement before UDP probe, single check on open (no polling),
+      //    and each verdict's copy/pill/chips/actions
+      final cases = <({
+        String verdict,
+        List<String> profiles,
+        String expectedPill,
+        String expectedCopy,
+        List<String> expectedChips,
+        bool showsFix,
+        bool showsRemove,
+      })>[
+        (
+          verdict: 'ok',
+          profiles: const ['Private', 'Public'],
+          expectedPill: '已放行',
+          expectedCopy: '已放行，平板可以连接到这台电脑',
+          expectedChips: const ['专用', '公用'],
+          showsFix: false,
+          showsRemove: true,
+        ),
+        (
+          verdict: 'no_allow_for_profile',
+          profiles: const ['Public'],
+          expectedPill: '未放行',
+          expectedCopy: '当前网络（公用）没有放行 Driftless，平板可能连不上',
+          expectedChips: const ['公用'],
+          showsFix: true,
+          showsRemove: false,
+        ),
+        (
+          verdict: 'blocked',
+          profiles: const ['Private'],
+          expectedPill: '已拦截',
+          expectedCopy: 'Driftless 被防火墙明确拦截，平板无法通过 Wi-Fi 连接',
+          expectedChips: const ['专用'],
+          showsFix: true,
+          showsRemove: false,
+        ),
+        (
+          verdict: 'policy_managed',
+          profiles: const ['Domain'],
+          expectedPill: '策略管理',
+          expectedCopy: '防火墙由组织策略管理，无法在这里修改',
+          expectedChips: const ['域'],
+          showsFix: false,
+          showsRemove: false,
+        ),
+        (
+          verdict: 'off',
+          profiles: const ['Private'],
+          expectedPill: '已关闭',
+          expectedCopy: '防火墙已关闭，不会拦截',
+          expectedChips: const ['专用'],
+          showsFix: false,
+          showsRemove: false,
+        ),
+        (
+          verdict: 'unknown',
+          profiles: const [],
+          expectedPill: '未知',
+          expectedCopy: '无法判断（可能使用第三方防火墙），连接不上时请手动放行 Driftless',
+          expectedChips: const [],
+          showsFix: true,
+          showsRemove: false,
+        ),
+        (
+          verdict: 'unsupported',
+          profiles: const [],
+          expectedPill: '不支持',
+          expectedCopy: '当前系统不支持 Windows 防火墙检查',
+          expectedChips: const [],
+          showsFix: false,
+          showsRemove: false,
+        ),
+      ];
+
+      for (final testCase in cases) {
+        var checkCalls = 0;
+        var fixCalls = 0;
+        var removeCalls = 0;
+        final controller = FirewallController(
+          checkFirewall: () async {
+            checkCalls++;
+            return FfiFirewallStatus(
+              verdict: testCase.verdict,
+              exePath: r'C:\Driftless\driftless.exe',
+              profiles: testCase.profiles,
+            );
+          },
+          fixFirewall: () async {
+            fixCalls++;
+            return const FfiFirewallFixResult(outcome: 'cancelled');
+          },
+          removeFirewallRule: () async {
+            removeCalls++;
+            return const FfiFirewallFixResult(outcome: 'cancelled');
+          },
+        );
+        addTearDown(controller.dispose);
+
+        await tester.pumpWidget(
+          _wrap(
+            size: const Size(1280, 960),
+            child: DiagnosticsView(
+              key: ValueKey('diag_${testCase.verdict}'),
+              snapshot: _snapshot(platform: 'windows'),
+              instanceId: BigInt.from(42),
+              localIps: const ['192.168.31.10'],
+              networkError: null,
+              probeTryExclusive: false,
+              audioProbeBusy: false,
+              audioProbeError: null,
+              udpPortController: udpPort,
+              udpMessage: null,
+              onRefreshNetwork: () {},
+              onProbeTryExclusiveChanged: (_) {},
+              onRunAudioProbe: () {},
+              onStartUdpProbe: () {},
+              onStopUdpProbe: () {},
+              onExportLatencyTrace: () async => '',
+              firewallController: controller,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Checked exactly once on open, and does not poll over time
+        expect(checkCalls, 1, reason: 'verdict=${testCase.verdict}');
+        await tester.pump(const Duration(seconds: 30));
+        expect(checkCalls, 1, reason: 'no polling for ${testCase.verdict}');
+
+        final fwCard = find
+            .ancestor(of: find.text('入站防火墙'), matching: find.byType(SectionCard))
+            .first;
+        final hwCard = find
+            .ancestor(of: find.text('音频硬件探测'), matching: find.byType(SectionCard))
+            .first;
+        final udpCard = find
+            .ancestor(of: find.text('UDP 抖动探针'), matching: find.byType(SectionCard))
+            .first;
+        expect(
+          tester.getRect(fwCard).top,
+          greaterThanOrEqualTo(tester.getRect(hwCard).bottom),
+        );
+        expect(
+          tester.getRect(udpCard).top,
+          greaterThanOrEqualTo(tester.getRect(fwCard).bottom),
+        );
+
+        expect(
+          find.descendant(of: fwCard, matching: find.text(testCase.expectedPill)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: fwCard, matching: find.text(testCase.expectedCopy)),
+          findsOneWidget,
+        );
+        for (final chip in testCase.expectedChips) {
+          expect(
+            find.descendant(of: fwCard, matching: find.text(chip)),
+            findsOneWidget,
+          );
+        }
+        expect(
+          find.descendant(of: fwCard, matching: find.text('一键放行')),
+          testCase.showsFix ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.descendant(of: fwCard, matching: find.text('移除放行规则')),
+          testCase.showsRemove ? findsOneWidget : findsNothing,
+        );
+        if (testCase.showsFix) {
+          expect(
+            find.descendant(
+              of: fwCard,
+              matching: find.textContaining('系统权限确认'),
+            ),
+            findsOneWidget,
+          );
+        }
+
+        // Controller guards fix/remove on disabled verdicts
+        if (!testCase.showsFix && !testCase.showsRemove) {
+          await controller.fix();
+          await controller.remove();
+          expect(fixCalls, 0);
+          expect(removeCalls, 0);
+        }
+
+        // Manual refresh icon button re-checks once and meets Windows >= 36px touch target
+        final refreshBtn = find.descendant(
+          of: fwCard,
+          matching: find.byTooltip('重新检查'),
+        );
+        expect(refreshBtn, findsOneWidget);
+        expect(tester.getSize(refreshBtn).height, greaterThanOrEqualTo(36));
+        expect(tester.getSize(refreshBtn).width, greaterThanOrEqualTo(36));
+        await tester.ensureVisible(refreshBtn);
+        await tester.tap(refreshBtn);
+        await tester.pump();
+        expect(checkCalls, 2);
+      }
+    },
+  );
+
+  testWidgets(
+    'FirewallCard handles busy progress state and applied, cancelled, failed, and removed outcomes via fake callbacks',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      var checkCalls = 0;
+      var fixCalls = 0;
+      var removeCalls = 0;
+      late Future<FfiFirewallFixResult> Function() fixHandler;
+      late Future<FfiFirewallFixResult> Function() removeHandler;
+
+      final controller = FirewallController(
+        checkFirewall: () async {
+          checkCalls++;
+          return const FfiFirewallStatus(
+            verdict: 'no_allow_for_profile',
+            exePath: r'C:\Driftless\driftless.exe',
+            profiles: ['Public'],
+          );
+        },
+        fixFirewall: () {
+          fixCalls++;
+          return fixHandler();
+        },
+        removeFirewallRule: () {
+          removeCalls++;
+          return removeHandler();
+        },
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(1000, 800),
+          child: FirewallCard(controller: controller),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(checkCalls, 1);
+      expect(find.text('未放行'), findsOneWidget);
+      expect(find.text('一键放行'), findsOneWidget);
+
+      // 1) In-flight fix shows progress, disables buttons, then handles `cancelled`
+      final cancelCompleter = Completer<FfiFirewallFixResult>();
+      fixHandler = () => cancelCompleter.future;
+
+      await tester.tap(find.text('一键放行'));
+      await tester.pump();
+
+      expect(fixCalls, 1);
+      expect(find.text('正在放行…'), findsOneWidget);
+      expect(find.byType(ActivityIndicator), findsOneWidget);
+
+      // Double-tap and refresh tap while busy are ignored
+      await tester.tap(find.text('正在放行…'), warnIfMissed: false);
+      await tester.tap(find.byTooltip('重新检查'), warnIfMissed: false);
+      await tester.pump();
+      expect(fixCalls, 1);
+      expect(checkCalls, 1);
+
+      cancelCompleter.complete(const FfiFirewallFixResult(outcome: 'cancelled'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('已取消，没有做任何改动'), findsOneWidget);
+      expect(find.text('未放行'), findsOneWidget);
+      expect(find.text('一键放行'), findsOneWidget);
+
+      // 2) `failed` surfaces warning notice with returned message
+      fixHandler = () async => const FfiFirewallFixResult(
+        outcome: 'failed',
+        message: 'Elevated firewall command failed (exit code 1)',
+      );
+      await tester.tap(find.text('一键放行'));
+      await tester.pumpAndSettle();
+
+      expect(fixCalls, 2);
+      expect(
+        find.text('Elevated firewall command failed (exit code 1)'),
+        findsOneWidget,
+      );
+      expect(find.text('未放行'), findsOneWidget);
+
+      // 3) `applied` updates status from returned status and shows success note + remove action
+      fixHandler = () async => const FfiFirewallFixResult(
+        outcome: 'applied',
+        status: FfiFirewallStatus(
+          verdict: 'ok',
+          exePath: r'C:\Driftless\driftless.exe',
+          profiles: ['Private', 'Public'],
+        ),
+      );
+      await tester.tap(find.text('一键放行'));
+      await tester.pumpAndSettle();
+
+      expect(fixCalls, 3);
+      expect(find.text('已放行'), findsOneWidget);
+      expect(find.text('已放行，平板可以连接到这台电脑'), findsOneWidget);
+      expect(find.text('已添加入站放行规则'), findsOneWidget);
+      expect(find.text('移除放行规则'), findsOneWidget);
+      expect(find.text('一键放行'), findsNothing);
+
+      // 4) `removed` updates status from returned status and shows success note + fix action
+      final removeCompleter = Completer<FfiFirewallFixResult>();
+      removeHandler = () => removeCompleter.future;
+
+      await tester.tap(find.text('移除放行规则'));
+      await tester.pump();
+
+      expect(removeCalls, 1);
+      expect(find.text('正在移除…'), findsOneWidget);
+
+      removeCompleter.complete(
+        const FfiFirewallFixResult(
+          outcome: 'removed',
+          status: FfiFirewallStatus(
+            verdict: 'no_allow_for_profile',
+            exePath: r'C:\Driftless\driftless.exe',
+            profiles: ['Public'],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('已移除 Driftless 放行规则'), findsOneWidget);
+      expect(find.text('未放行'), findsOneWidget);
+      expect(find.text('一键放行'), findsOneWidget);
+      expect(find.text('移除放行规则'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ReverseTransferCard Windows receive shows firewall waiting hint above metrics only after delay and only for blocking verdicts',
+    (tester) async {
+      final portCtrl = TextEditingController(text: '19480');
+      addTearDown(portCtrl.dispose);
+
+      const hintCopy =
+          '还没有设备连接。可能被 Windows 防火墙拦截，可以去「诊断」一键放行，或改用 USB 连接。';
+
+      var diagNavigations = 0;
+
+      Widget buildWinReceive({
+        required FfiEngineSnapshot snap,
+        String? firewallVerdict,
+      }) => _wrap(
+        size: const Size(1280, 900),
+        child: ReverseTransferCard(
+          isAndroid: false,
+          snapshot: snap,
+          localIps: const ['192.168.31.10'],
+          receiverPortController: portCtrl,
+          firewallVerdict: firewallVerdict,
+          onOpenDiagnostics: () => diagNavigations++,
+          onToggleReceiver: () {},
+        ),
+      );
+
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // 1) ReceivingWaiting + blocking verdict: hidden before 20 s, visible at 20 s above metrics
+      await tester.pumpWidget(
+        buildWinReceive(
+          snap: _snapshot(state: 'ReceivingWaiting', role: 'receiver'),
+          firewallVerdict: 'no_allow_for_profile',
+        ),
+      );
+      await tester.pump(const Duration(seconds: 19));
+      expect(find.text(hintCopy), findsNothing);
+      expect(find.text('去诊断'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text(hintCopy), findsOneWidget);
+      expect(find.text('去诊断'), findsOneWidget);
+
+      // Positioned above the metrics grid
+      final hintRect = tester.getRect(find.text(hintCopy));
+      final metricsRect = tester.getRect(find.text('预估端到端'));
+      expect(hintRect.bottom, lessThanOrEqualTo(metricsRect.top));
+
+      // Action button meets >= 36px Windows touch target and navigates to Diagnostics
+      final goDiagBtn = find
+          .ancestor(of: find.text('去诊断'), matching: find.byType(FilledButton))
+          .first;
+      expect(tester.getSize(goDiagBtn).height, greaterThanOrEqualTo(36));
+      await tester.tap(goDiagBtn);
+      await tester.pump();
+      expect(diagNavigations, 1);
+
+      // 2) Blocking verdicts keep the hint visible; non-blocking verdicts hide it
+      for (final blocking in ['blocked', 'policy_managed', 'unknown']) {
+        await tester.pumpWidget(
+          buildWinReceive(
+            snap: _snapshot(state: 'ReceivingWaiting', role: 'receiver'),
+            firewallVerdict: blocking,
+          ),
+        );
+        await tester.pump();
+        expect(find.text(hintCopy), findsOneWidget, reason: 'verdict=$blocking');
+      }
+
+      for (final safe in ['ok', 'off', 'unsupported', null]) {
+        await tester.pumpWidget(
+          buildWinReceive(
+            snap: _snapshot(state: 'ReceivingWaiting', role: 'receiver'),
+            firewallVerdict: safe,
+          ),
+        );
+        await tester.pump();
+        expect(find.text(hintCopy), findsNothing, reason: 'verdict=$safe');
+      }
+
+      // 3) Peer connects (ReceivingStreaming) -> hint disappears immediately and timer resets
+      await tester.pumpWidget(
+        buildWinReceive(
+          snap: _snapshot(state: 'ReceivingWaiting', role: 'receiver'),
+          firewallVerdict: 'blocked',
+        ),
+      );
+      await tester.pump();
+      expect(find.text(hintCopy), findsOneWidget);
+
+      await tester.pumpWidget(
+        buildWinReceive(
+          snap: _snapshot(
+            state: 'ReceivingStreaming',
+            role: 'receiver',
+            peerName: 'Xiaomi Pad',
+          ),
+          firewallVerdict: 'blocked',
+        ),
+      );
+      await tester.pump();
+      expect(find.text(hintCopy), findsNothing);
+
+      // Returning to ReceivingWaiting requires a fresh 20 s wait
+      await tester.pumpWidget(
+        buildWinReceive(
+          snap: _snapshot(state: 'ReceivingWaiting', role: 'receiver'),
+          firewallVerdict: 'blocked',
+        ),
+      );
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.text(hintCopy), findsNothing);
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.text(hintCopy), findsOneWidget);
+
+      // Stopping receiver (Idle) clears hint immediately
+      await tester.pumpWidget(
+        buildWinReceive(
+          snap: _snapshot(state: 'Idle', role: 'receiver'),
+          firewallVerdict: 'blocked',
+        ),
+      );
+      await tester.pump();
+      expect(find.text(hintCopy), findsNothing);
+      expect(tester.takeException(), isNull);
     },
   );
 }

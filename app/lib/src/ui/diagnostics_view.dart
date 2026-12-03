@@ -7,10 +7,10 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../rust/api.dart';
+import 'firewall_card.dart';
 import 'format.dart';
 import 'glyphs.dart';
 import 'latency_breakdown_card.dart';
-import 'reverse_transfer_card.dart';
 import 'widgets.dart';
 
 /// Technical diagnostics page using Driftless's shared MetricTile / KeyValueRow
@@ -18,8 +18,8 @@ import 'widgets.dart';
 /// 1) 延迟构成
 /// 2) 引擎与网络
 /// 3) 音频硬件探测
-/// 4) UDP 抖动探针
-/// 5) 实验功能：反向传输
+/// 4) 入站防火墙 (Windows only)
+/// 5) UDP 抖动探针
 class DiagnosticsView extends StatelessWidget {
   const DiagnosticsView({
     super.key,
@@ -38,21 +38,10 @@ class DiagnosticsView extends StatelessWidget {
     required this.onStartUdpProbe,
     required this.onStopUdpProbe,
     required this.onExportLatencyTrace,
-    this.isAndroid,
-    this.receiverPortController,
-    this.discoveredReceivers = const [],
-    this.reverseBusy = false,
-    this.reverseBusyStarting = false,
-    this.cancellingPair = false,
-    this.activeReverseTargetPubkey,
-    this.reverseSource,
-    this.onReverseSourceChanged,
-    this.onReceiverPortChanged,
-    this.onToggleReverseReceiver,
-    this.onStartReverseSender,
-    this.onStopReverseSender,
-    this.onRefreshReverseDiscovery,
-    this.onEnsureReverseDiscovery,
+    this.firewallController,
+    this.onCheckFirewall,
+    this.onFixFirewall,
+    this.onRemoveFirewallRule,
   });
 
   final FfiEngineSnapshot snapshot;
@@ -70,25 +59,10 @@ class DiagnosticsView extends StatelessWidget {
   final VoidCallback onStartUdpProbe;
   final VoidCallback onStopUdpProbe;
   final Future<String> Function() onExportLatencyTrace;
-  final bool? isAndroid;
-  final TextEditingController? receiverPortController;
-  final List<FfiDiscoveredReceiver> discoveredReceivers;
-  final bool reverseBusy;
-  final bool reverseBusyStarting;
-  final bool cancellingPair;
-  final String? activeReverseTargetPubkey;
-  final ReverseAudioSource? reverseSource;
-  final ValueChanged<ReverseAudioSource>? onReverseSourceChanged;
-  final ValueChanged<String>? onReceiverPortChanged;
-  final VoidCallback? onToggleReverseReceiver;
-  final void Function(
-    FfiDiscoveredReceiver receiver,
-    ReverseAudioSource source,
-  )?
-  onStartReverseSender;
-  final VoidCallback? onStopReverseSender;
-  final VoidCallback? onRefreshReverseDiscovery;
-  final VoidCallback? onEnsureReverseDiscovery;
+  final FirewallController? firewallController;
+  final FirewallCheckCallback? onCheckFirewall;
+  final FirewallFixCallback? onFixFirewall;
+  final FirewallRemoveCallback? onRemoveFirewallRule;
 
   String? get _formattedProbeOutput {
     if (audioProbeError case final err?) return err;
@@ -514,26 +488,20 @@ class DiagnosticsView extends StatelessWidget {
           ),
         );
 
-        // 5. Experimental Reverse Transfer (Tablet → PC)
-        final reverseTransferCard = ReverseTransferCard(
-          isAndroid: isAndroid ?? snapshot.platform.toLowerCase() == 'android',
-          snapshot: snapshot,
-          localIps: localIps,
-          receiverPortController: receiverPortController,
-          discoveredReceivers: discoveredReceivers,
-          busy: reverseBusy,
-          busyStarting: reverseBusyStarting,
-          cancellingPair: cancellingPair,
-          activeTargetPubkey: activeReverseTargetPubkey,
-          selectedSource: reverseSource,
-          onSourceChanged: onReverseSourceChanged,
-          onReceiverPortChanged: onReceiverPortChanged,
-          onToggleReceiver: onToggleReverseReceiver,
-          onStartSender: onStartReverseSender,
-          onStopSender: onStopReverseSender,
-          onRefreshDiscovery: onRefreshReverseDiscovery,
-          onEnsureDiscovery: onEnsureReverseDiscovery,
-        );
+        // 4. Windows Inbound Firewall (hidden on Android / non-Windows)
+        final Widget? firewallCard =
+            snapshot.platform.toLowerCase() == 'windows' &&
+                (firewallController != null ||
+                    (onCheckFirewall != null &&
+                        onFixFirewall != null &&
+                        onRemoveFirewallRule != null))
+            ? FirewallCard(
+                controller: firewallController,
+                checkFirewall: onCheckFirewall,
+                fixFirewall: onFixFirewall,
+                removeFirewallRule: onRemoveFirewallRule,
+              )
+            : null;
 
         final trailingErrors = <Widget>[
           if (snapshot.lastError case final err? when err.isNotEmpty)
@@ -548,9 +516,9 @@ class DiagnosticsView extends StatelessWidget {
             engineCard,
             if (networkError case final err?) InlineErrorCard(message: err),
             hardwareProbeCard,
+            ?firewallCard,
             udpProbeCard,
             if (udpMessage case final msg?) InlineErrorCard(message: msg),
-            reverseTransferCard,
             ...trailingErrors,
           ],
         );

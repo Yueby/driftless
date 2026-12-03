@@ -48,8 +48,8 @@ impl MultiDevicePolicy {
 #[serde(default)]
 pub struct AppSettings {
     pub device_name: String,
-    pub auto_connect_trusted: bool,
-    pub auto_start_receiver_on_launch: bool,
+    pub default_role: String,
+    pub auto_enter_role: bool,
     pub auto_reconnect: bool,
     pub mute_local_on_stream: bool,
     pub close_to_tray: bool,
@@ -76,8 +76,8 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             device_name: String::new(),
-            auto_connect_trusted: false,
-            auto_start_receiver_on_launch: false,
+            default_role: String::new(),
+            auto_enter_role: false,
             auto_reconnect: true,
             mute_local_on_stream: false,
             close_to_tray: true,
@@ -117,10 +117,26 @@ impl SettingsStore {
             return Ok(());
         };
         if let Some(fields) = json.as_object_mut() {
+            let legacy_send = fields.remove("auto_connect_trusted");
+            let legacy_receive = fields.remove("auto_start_receiver_on_launch");
+            if !fields.contains_key("auto_enter_role")
+                && !fields.contains_key("default_role")
+                && (legacy_send.is_some() || legacy_receive.is_some())
+            {
+                let send = legacy_send.and_then(|value| value.as_bool()) == Some(true);
+                let receive = legacy_receive.and_then(|value| value.as_bool()) == Some(true);
+                fields.insert("auto_enter_role".into(), Value::Bool(send || receive));
+                let role = if receive && !send { "receive" } else { "" };
+                fields.insert("default_role".into(), Value::String(role.into()));
+            }
             fields.retain(|field, value| match field.as_str() {
+                "default_role" => matches!(value.as_str(), Some("" | "send" | "receive")),
                 "receiver_port" => value
                     .as_u64()
-                    .is_some_and(|port| (1..=u64::from(u16::MAX)).contains(&port)),
+                    .and_then(|port| u16::try_from(port).ok())
+                    .is_some_and(|port| {
+                        port != 0 && crate::usb::validate_receiver_port(port).is_ok()
+                    }),
                 "target_buffer_ms" => value.as_f64().is_some_and(|ms| validate_target(ms).is_ok()),
                 _ => true,
             });
@@ -130,17 +146,85 @@ impl SettingsStore {
     }
 
     pub(crate) fn save(&mut self, next: AppSettings) -> io::Result<()> {
+        if !matches!(next.default_role.as_str(), "" | "send" | "receive") {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "default role must be empty, send, or receive",
+            ));
+        }
         if next.receiver_port == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "receiver port must be nonzero",
             ));
         }
+        crate::usb::validate_receiver_port(next.receiver_port)?;
         validate_target(next.target_buffer_ms)?;
         if let Some(dir) = &self.storage_dir {
             write_json(&dir.join("settings.json"), &next)?;
         }
         self.settings = next;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn loads_and_saves_role_settings() {
+        let dir =
+            std::env::temp_dir().join(format!("driftless-role-settings-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut store = SettingsStore::default();
+        let path = dir.join("settings.json");
+        let cases = [
+            (json!({"auto_connect_trusted": true}), "", true),
+            (
+                json!({"auto_connect_trusted": true, "auto_start_receiver_on_launch": false}),
+                "",
+                true,
+            ),
+            (
+                json!({"auto_start_receiver_on_launch": true}),
+                "receive",
+                true,
+            ),
+            (
+                json!({"default_role": "send", "auto_enter_role": true}),
+                "send",
+                true,
+            ),
+            (
+                json!({"default_role": "other", "auto_enter_role": true}),
+                "",
+                true,
+            ),
+            (
+                json!({"auto_enter_role": false, "auto_start_receiver_on_launch": true}),
+                "",
+                false,
+            ),
+        ];
+
+        for (input, default_role, auto_enter_role) in cases {
+            write_json(&path, &input).unwrap();
+            store.load_from_dir(dir.clone()).unwrap();
+            assert_eq!(store.settings.default_role, default_role);
+            assert_eq!(store.settings.auto_enter_role, auto_enter_role);
+
+            store.save(store.settings.clone()).unwrap();
+            let saved = read_json::<Value>(&path).unwrap().unwrap();
+            assert_eq!(saved["default_role"], default_role);
+            assert_eq!(saved["auto_enter_role"], auto_enter_role);
+            assert!(saved.get("auto_connect_trusted").is_none());
+            assert!(saved.get("auto_start_receiver_on_launch").is_none());
+        }
+
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }

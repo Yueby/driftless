@@ -7,8 +7,20 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `normalize_pairing_value`, `parse_capture_mode`, `parse_sample_format`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `normalize_pairing_value`, `parse_capture_mode`, `parse_sample_format`, `start_framed_usb_sender`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`, `from`, `from`, `from`
+
+/// Uses flutter_rust_bridge's default worker pool for the COM call.
+Future<FfiFirewallStatus> checkFirewall() =>
+    RustLib.instance.api.crateApiCheckFirewall();
+
+/// Runs the elevation request and waits on a flutter_rust_bridge worker.
+Future<FfiFirewallFixResult> fixFirewall() =>
+    RustLib.instance.api.crateApiFixFirewall();
+
+/// Runs the elevation request and waits on a flutter_rust_bridge worker.
+Future<FfiFirewallFixResult> removeFirewallRule() =>
+    RustLib.instance.api.crateApiRemoveFirewallRule();
 
 FfiAppSettings getSettings() => RustLib.instance.api.crateApiGetSettings();
 
@@ -77,6 +89,21 @@ Future<void> startUsbAudioSender({
   expectedPeerPubkeyB64: expectedPeerPubkeyB64,
 );
 
+Future<bool> probeUsbReverse() =>
+    RustLib.instance.api.crateApiProbeUsbReverse();
+
+Future<void> startLoopbackAudioSender({
+  required String captureMode,
+  required String sampleFormat,
+  required String expectedPeerPubkeyB64,
+  String? deviceId,
+}) => RustLib.instance.api.crateApiStartLoopbackAudioSender(
+  captureMode: captureMode,
+  sampleFormat: sampleFormat,
+  expectedPeerPubkeyB64: expectedPeerPubkeyB64,
+  deviceId: deviceId,
+);
+
 String startAudioReceiver({
   required int port,
   required double targetBufferMs,
@@ -131,8 +158,8 @@ Future<String> runAudioHardwareProbe({required bool tryExclusive}) => RustLib
 
 class FfiAppSettings {
   final String deviceName;
-  final bool autoConnectTrusted;
-  final bool autoStartReceiverOnLaunch;
+  final String defaultRole;
+  final bool autoEnterRole;
   final bool autoReconnect;
   final bool muteLocalOnStream;
   final bool closeToTray;
@@ -156,8 +183,8 @@ class FfiAppSettings {
 
   const FfiAppSettings({
     required this.deviceName,
-    required this.autoConnectTrusted,
-    required this.autoStartReceiverOnLaunch,
+    required this.defaultRole,
+    required this.autoEnterRole,
     required this.autoReconnect,
     required this.muteLocalOnStream,
     required this.closeToTray,
@@ -183,8 +210,8 @@ class FfiAppSettings {
   @override
   int get hashCode =>
       deviceName.hashCode ^
-      autoConnectTrusted.hashCode ^
-      autoStartReceiverOnLaunch.hashCode ^
+      defaultRole.hashCode ^
+      autoEnterRole.hashCode ^
       autoReconnect.hashCode ^
       muteLocalOnStream.hashCode ^
       closeToTray.hashCode ^
@@ -212,8 +239,8 @@ class FfiAppSettings {
       other is FfiAppSettings &&
           runtimeType == other.runtimeType &&
           deviceName == other.deviceName &&
-          autoConnectTrusted == other.autoConnectTrusted &&
-          autoStartReceiverOnLaunch == other.autoStartReceiverOnLaunch &&
+          defaultRole == other.defaultRole &&
+          autoEnterRole == other.autoEnterRole &&
           autoReconnect == other.autoReconnect &&
           muteLocalOnStream == other.muteLocalOnStream &&
           closeToTray == other.closeToTray &&
@@ -337,6 +364,8 @@ class FfiEngineSnapshot {
   final String state;
   final String platform;
   final String? bindAddr;
+  final List<String> usbReverseReady;
+  final String? usbReverseError;
   final BigInt packetsReceived;
   final BigInt packetsLost;
   final BigInt outOfOrder;
@@ -402,6 +431,8 @@ class FfiEngineSnapshot {
     required this.state,
     required this.platform,
     this.bindAddr,
+    required this.usbReverseReady,
+    this.usbReverseError,
     required this.packetsReceived,
     required this.packetsLost,
     required this.outOfOrder,
@@ -472,6 +503,8 @@ class FfiEngineSnapshot {
       state.hashCode ^
       platform.hashCode ^
       bindAddr.hashCode ^
+      usbReverseReady.hashCode ^
+      usbReverseError.hashCode ^
       packetsReceived.hashCode ^
       packetsLost.hashCode ^
       outOfOrder.hashCode ^
@@ -541,6 +574,8 @@ class FfiEngineSnapshot {
           state == other.state &&
           platform == other.platform &&
           bindAddr == other.bindAddr &&
+          usbReverseReady == other.usbReverseReady &&
+          usbReverseError == other.usbReverseError &&
           packetsReceived == other.packetsReceived &&
           packetsLost == other.packetsLost &&
           outOfOrder == other.outOfOrder &&
@@ -600,6 +635,54 @@ class FfiEngineSnapshot {
           qosActive == other.qosActive &&
           audioRouteName == other.audioRouteName &&
           isBluetoothRoute == other.isBluetoothRoute;
+}
+
+class FfiFirewallFixResult {
+  final String outcome;
+  final FfiFirewallStatus? status;
+  final String? message;
+
+  const FfiFirewallFixResult({
+    required this.outcome,
+    this.status,
+    this.message,
+  });
+
+  @override
+  int get hashCode => outcome.hashCode ^ status.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FfiFirewallFixResult &&
+          runtimeType == other.runtimeType &&
+          outcome == other.outcome &&
+          status == other.status &&
+          message == other.message;
+}
+
+class FfiFirewallStatus {
+  final String verdict;
+  final String exePath;
+  final List<String> profiles;
+
+  const FfiFirewallStatus({
+    required this.verdict,
+    required this.exePath,
+    required this.profiles,
+  });
+
+  @override
+  int get hashCode => verdict.hashCode ^ exePath.hashCode ^ profiles.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FfiFirewallStatus &&
+          runtimeType == other.runtimeType &&
+          verdict == other.verdict &&
+          exePath == other.exePath &&
+          profiles == other.profiles;
 }
 
 class FfiPairedPeerNotice {

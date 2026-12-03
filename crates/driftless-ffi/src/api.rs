@@ -1,8 +1,8 @@
 use driftless_engine::{
-    is_sender_connect_failure, AppSettings, AwaitingPairNotice, Engine, EngineState,
-    MediaTransport, MultiDevicePolicy, PairedPeerNotice, PendingPairNotice, ReceiverConfig,
-    RedundancyMode, SampleFormat, SenderCaptureMode, SenderConfig, PAIR_CONFIRM_TIMEOUT,
-    PAIR_REJECT_COOLDOWN,
+    is_sender_connect_failure, probe_usb_reverse_at, AppSettings, AwaitingPairNotice, Engine,
+    EngineState, MediaTransport, MultiDevicePolicy, PairedPeerNotice, PendingPairNotice,
+    ReceiverConfig, RedundancyMode, SampleFormat, SenderCaptureMode, SenderConfig,
+    PAIR_CONFIRM_TIMEOUT, PAIR_REJECT_COOLDOWN, USB_REVERSE_DEVICE_PORT,
 };
 use std::net::{Ipv4Addr, ToSocketAddrs};
 
@@ -13,6 +13,8 @@ pub struct FfiEngineSnapshot {
     pub state: String,
     pub platform: String,
     pub bind_addr: Option<String>,
+    pub usb_reverse_ready: Vec<String>,
+    pub usb_reverse_error: Option<String>,
     pub packets_received: u64,
     pub packets_lost: u64,
     pub out_of_order: u64,
@@ -84,10 +86,101 @@ pub struct FfiUsbDevice {
     pub lan_ips: Vec<String>,
 }
 
+pub struct FfiFirewallStatus {
+    pub verdict: String,
+    pub exe_path: String,
+    pub profiles: Vec<String>,
+}
+
+pub struct FfiFirewallFixResult {
+    pub outcome: String,
+    pub status: Option<FfiFirewallStatus>,
+    pub message: Option<String>,
+}
+
+#[cfg(target_os = "windows")]
+impl From<driftless_platform_win::firewall::FirewallStatus> for FfiFirewallStatus {
+    fn from(status: driftless_platform_win::firewall::FirewallStatus) -> Self {
+        Self {
+            verdict: status.verdict.as_str().into(),
+            exe_path: status.exe_path,
+            profiles: status.profiles,
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl From<driftless_platform_win::firewall::FixOutcome> for FfiFirewallFixResult {
+    fn from(result: driftless_platform_win::firewall::FixOutcome) -> Self {
+        use driftless_platform_win::firewall::FixOutcome;
+
+        let (outcome, status, message) = match result {
+            FixOutcome::Applied(status) => ("applied", Some(status.into()), None),
+            FixOutcome::Removed(status) => ("removed", Some(status.into()), None),
+            FixOutcome::Cancelled => ("cancelled", None, None),
+            FixOutcome::Failed(message) => ("failed", None, Some(message)),
+        };
+        Self {
+            outcome: outcome.into(),
+            status,
+            message,
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn unsupported_firewall_change() -> FfiFirewallFixResult {
+    FfiFirewallFixResult {
+        outcome: "failed".into(),
+        status: None,
+        message: Some("Windows Defender Firewall is only available on Windows".into()),
+    }
+}
+
+/// Uses flutter_rust_bridge's default worker pool for the COM call.
+pub fn check_firewall() -> FfiFirewallStatus {
+    #[cfg(target_os = "windows")]
+    {
+        driftless_platform_win::firewall::check().into()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        FfiFirewallStatus {
+            verdict: "unsupported".into(),
+            exe_path: String::new(),
+            profiles: Vec::new(),
+        }
+    }
+}
+
+/// Runs the elevation request and waits on a flutter_rust_bridge worker.
+pub fn fix_firewall() -> FfiFirewallFixResult {
+    #[cfg(target_os = "windows")]
+    {
+        driftless_platform_win::firewall::apply_fix().into()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        unsupported_firewall_change()
+    }
+}
+
+/// Runs the elevation request and waits on a flutter_rust_bridge worker.
+pub fn remove_firewall_rule() -> FfiFirewallFixResult {
+    #[cfg(target_os = "windows")]
+    {
+        driftless_platform_win::firewall::remove_rule().into()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        unsupported_firewall_change()
+    }
+}
+
 pub struct FfiAppSettings {
     pub device_name: String,
-    pub auto_connect_trusted: bool,
-    pub auto_start_receiver_on_launch: bool,
+    pub default_role: String,
+    pub auto_enter_role: bool,
     pub auto_reconnect: bool,
     pub mute_local_on_stream: bool,
     pub close_to_tray: bool,
@@ -115,8 +208,8 @@ pub fn get_settings() -> FfiAppSettings {
     let settings = Engine::global().settings();
     FfiAppSettings {
         device_name: settings.device_name,
-        auto_connect_trusted: settings.auto_connect_trusted,
-        auto_start_receiver_on_launch: settings.auto_start_receiver_on_launch,
+        default_role: settings.default_role,
+        auto_enter_role: settings.auto_enter_role,
         auto_reconnect: settings.auto_reconnect,
         mute_local_on_stream: settings.mute_local_on_stream,
         close_to_tray: settings.close_to_tray,
@@ -145,8 +238,8 @@ pub fn save_settings(settings: FfiAppSettings) -> Result<(), String> {
     Engine::global()
         .save_settings(AppSettings {
             device_name: settings.device_name,
-            auto_connect_trusted: settings.auto_connect_trusted,
-            auto_start_receiver_on_launch: settings.auto_start_receiver_on_launch,
+            default_role: settings.default_role,
+            auto_enter_role: settings.auto_enter_role,
             auto_reconnect: settings.auto_reconnect,
             mute_local_on_stream: settings.mute_local_on_stream,
             close_to_tray: settings.close_to_tray,
@@ -320,6 +413,8 @@ pub fn get_snapshot() -> FfiEngineSnapshot {
         state: state.into(),
         platform: snapshot.platform,
         bind_addr: snapshot.bind_addr,
+        usb_reverse_ready: snapshot.usb_reverse_ready,
+        usb_reverse_error: snapshot.usb_reverse_error,
         packets_received: snapshot.packets_received,
         packets_lost: snapshot.packets_lost,
         out_of_order: snapshot.out_of_order,
@@ -510,17 +605,55 @@ pub fn start_usb_audio_sender(
     sample_format: String,
     expected_peer_pubkey_b64: Option<String>,
 ) -> Result<(), String> {
+    start_framed_usb_sender(
+        Some(serial),
+        remote_port,
+        &capture_mode,
+        device_id,
+        &sample_format,
+        normalize_pairing_value(expected_peer_pubkey_b64),
+    )
+}
+
+pub fn probe_usb_reverse() -> bool {
+    probe_usb_reverse_at((Ipv4Addr::LOCALHOST, USB_REVERSE_DEVICE_PORT).into())
+}
+
+pub fn start_loopback_audio_sender(
+    capture_mode: String,
+    sample_format: String,
+    expected_peer_pubkey_b64: String,
+    device_id: Option<String>,
+) -> Result<(), String> {
+    start_framed_usb_sender(
+        None,
+        USB_REVERSE_DEVICE_PORT,
+        &capture_mode,
+        device_id,
+        &sample_format,
+        Some(expected_peer_pubkey_b64.trim().to_owned()),
+    )
+}
+
+fn start_framed_usb_sender(
+    usb_serial: Option<String>,
+    port: u16,
+    capture_mode: &str,
+    device_id: Option<String>,
+    sample_format: &str,
+    expected_peer_pubkey_b64: Option<String>,
+) -> Result<(), String> {
     let engine = Engine::global();
     let settings = engine.settings();
     engine
         .start_audio_sender(SenderConfig {
-            target_addr: (Ipv4Addr::LOCALHOST, remote_port).into(),
+            target_addr: (Ipv4Addr::LOCALHOST, port).into(),
             media_transport: MediaTransport::TcpFramed,
-            usb_serial: Some(serial),
-            capture_mode: parse_capture_mode(&capture_mode, device_id)?,
-            sample_format: parse_sample_format(&sample_format)?,
+            usb_serial,
+            capture_mode: parse_capture_mode(capture_mode, device_id)?,
+            sample_format: parse_sample_format(sample_format)?,
             encrypted: true,
-            expected_peer_pubkey_b64: normalize_pairing_value(expected_peer_pubkey_b64),
+            expected_peer_pubkey_b64,
             redundancy_mode: RedundancyMode::Off,
             auto_reconnect: settings.auto_reconnect,
             mute_local_on_stream: settings.mute_local_on_stream,
@@ -545,6 +678,7 @@ pub fn start_audio_receiver(
             adaptive_jitter,
             allow_unencrypted: false,
             enable_mdns: true,
+            usb_reverse: cfg!(target_os = "windows"),
             pair_confirm_timeout: PAIR_CONFIRM_TIMEOUT,
             pair_reject_cooldown: PAIR_REJECT_COOLDOWN,
         })

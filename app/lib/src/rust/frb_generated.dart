@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1963919026;
+  int get rustContentHash => -1990748055;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -79,11 +79,15 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<FfiFirewallStatus> crateApiCheckFirewall();
+
   BigInt crateApiEngineInstanceId();
 
   Future<String> crateApiExportLatencyTrace();
 
   Future<FfiEngineSnapshot> crateApiFfiEngineSnapshotDefault();
+
+  Future<FfiFirewallFixResult> crateApiFixFirewall();
 
   FfiAppSettings crateApiGetSettings();
 
@@ -101,7 +105,11 @@ abstract class RustLibApi extends BaseApi {
 
   List<FfiUsbDevice> crateApiListUsbDevices();
 
+  Future<bool> crateApiProbeUsbReverse();
+
   void crateApiRefreshDiscovery();
+
+  Future<FfiFirewallFixResult> crateApiRemoveFirewallRule();
 
   bool crateApiRespondPairingRequest({
     required BigInt seq,
@@ -147,6 +155,13 @@ abstract class RustLibApi extends BaseApi {
 
   void crateApiStartDiscovery();
 
+  Future<void> crateApiStartLoopbackAudioSender({
+    required String captureMode,
+    required String sampleFormat,
+    required String expectedPeerPubkeyB64,
+    String? deviceId,
+  });
+
   String crateApiStartUdpProbeReceiver({required int port});
 
   Future<void> crateApiStartUsbAudioSender({
@@ -170,12 +185,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  Future<FfiFirewallStatus> crateApiCheckFirewall() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ffi_firewall_status,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiCheckFirewallConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCheckFirewallConstMeta =>
+      const TaskConstMeta(debugName: "check_firewall", argNames: []);
+
+  @override
   BigInt crateApiEngineInstanceId() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_u_64,
@@ -200,7 +242,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -227,7 +269,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 4,
             port: port_,
           );
         },
@@ -249,12 +291,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<FfiFirewallFixResult> crateApiFixFirewall() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ffi_firewall_fix_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiFixFirewallConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFixFirewallConstMeta =>
+      const TaskConstMeta(debugName: "fix_firewall", argNames: []);
+
+  @override
   FfiAppSettings crateApiGetSettings() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_ffi_app_settings,
@@ -276,7 +345,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_ffi_engine_snapshot,
@@ -298,7 +367,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -320,7 +389,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -345,7 +414,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_ffi_discovered_receiver,
@@ -370,7 +439,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 11,
             port: port_,
           );
         },
@@ -394,7 +463,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_ffi_trusted_peer,
@@ -416,7 +485,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_ffi_usb_device,
@@ -433,12 +502,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "list_usb_devices", argNames: []);
 
   @override
+  Future<bool> crateApiProbeUsbReverse() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProbeUsbReverseConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProbeUsbReverseConstMeta =>
+      const TaskConstMeta(debugName: "probe_usb_reverse", argNames: []);
+
+  @override
   void crateApiRefreshDiscovery() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -455,6 +551,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "refresh_discovery", argNames: []);
 
   @override
+  Future<FfiFirewallFixResult> crateApiRemoveFirewallRule() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ffi_firewall_fix_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiRemoveFirewallRuleConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiRemoveFirewallRuleConstMeta =>
+      const TaskConstMeta(debugName: "remove_firewall_rule", argNames: []);
+
+  @override
   bool crateApiRespondPairingRequest({
     required BigInt seq,
     required bool accept,
@@ -465,7 +588,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_64(seq, serializer);
           sse_encode_bool(accept, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -491,7 +614,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(pubkeyB64, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -519,7 +642,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 19,
             port: port_,
           );
         },
@@ -547,7 +670,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_ffi_app_settings(settings, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -570,7 +693,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -595,7 +718,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -620,7 +743,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -643,7 +766,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -668,7 +791,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(policy, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -694,7 +817,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_opt_String(pubkeyB64, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -719,7 +842,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_f_64(targetBufferMs, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -752,7 +875,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_f_64(targetBufferMs, serializer);
           sse_encode_bool(tryExclusive, serializer);
           sse_encode_bool(adaptiveJitter, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -794,7 +917,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 29,
             port: port_,
           );
         },
@@ -836,7 +959,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -853,13 +976,57 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "start_discovery", argNames: []);
 
   @override
+  Future<void> crateApiStartLoopbackAudioSender({
+    required String captureMode,
+    required String sampleFormat,
+    required String expectedPeerPubkeyB64,
+    String? deviceId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(captureMode, serializer);
+          sse_encode_String(sampleFormat, serializer);
+          sse_encode_String(expectedPeerPubkeyB64, serializer);
+          sse_encode_opt_String(deviceId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 31,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiStartLoopbackAudioSenderConstMeta,
+        argValues: [captureMode, sampleFormat, expectedPeerPubkeyB64, deviceId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStartLoopbackAudioSenderConstMeta =>
+      const TaskConstMeta(
+        debugName: "start_loopback_audio_sender",
+        argNames: [
+          "captureMode",
+          "sampleFormat",
+          "expectedPeerPubkeyB64",
+          "deviceId",
+        ],
+      );
+
+  @override
   String crateApiStartUdpProbeReceiver({required int port}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_16(port, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -900,7 +1067,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 33,
             port: port_,
           );
         },
@@ -944,7 +1111,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 34,
             port: port_,
           );
         },
@@ -993,6 +1160,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FfiFirewallStatus dco_decode_box_autoadd_ffi_firewall_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_ffi_firewall_status(raw);
+  }
+
+  @protected
   FfiPairedPeerNotice dco_decode_box_autoadd_ffi_paired_peer_notice(
     dynamic raw,
   ) {
@@ -1026,8 +1199,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
     return FfiAppSettings(
       deviceName: dco_decode_String(arr[0]),
-      autoConnectTrusted: dco_decode_bool(arr[1]),
-      autoStartReceiverOnLaunch: dco_decode_bool(arr[2]),
+      defaultRole: dco_decode_String(arr[1]),
+      autoEnterRole: dco_decode_bool(arr[2]),
       autoReconnect: dco_decode_bool(arr[3]),
       muteLocalOnStream: dco_decode_bool(arr[4]),
       closeToTray: dco_decode_bool(arr[5]),
@@ -1099,76 +1272,104 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FfiEngineSnapshot dco_decode_ffi_engine_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 63)
-      throw Exception('unexpected arr length: expect 63 but see ${arr.length}');
+    if (arr.length != 65)
+      throw Exception('unexpected arr length: expect 65 but see ${arr.length}');
     return FfiEngineSnapshot(
       instanceId: dco_decode_u_64(arr[0]),
       state: dco_decode_String(arr[1]),
       platform: dco_decode_String(arr[2]),
       bindAddr: dco_decode_opt_String(arr[3]),
-      packetsReceived: dco_decode_u_64(arr[4]),
-      packetsLost: dco_decode_u_64(arr[5]),
-      outOfOrder: dco_decode_u_64(arr[6]),
-      jitterP50Ms: dco_decode_f_64(arr[7]),
-      jitterP99Ms: dco_decode_f_64(arr[8]),
-      jitterMaxMs: dco_decode_f_64(arr[9]),
-      maxGapMs: dco_decode_f_64(arr[10]),
-      clockSkewPpm: dco_decode_opt_box_autoadd_f_64(arr[11]),
-      lastProbeSummary: dco_decode_opt_String(arr[12]),
-      lastError: dco_decode_opt_String(arr[13]),
-      reconnectAttempt: dco_decode_u_32(arr[14]),
-      playbackMuted: dco_decode_bool(arr[15]),
-      role: dco_decode_String(arr[16]),
-      peerAddr: dco_decode_opt_String(arr[17]),
-      transportMode: dco_decode_String(arr[18]),
-      captureMode: dco_decode_opt_String(arr[19]),
-      srcSampleRate: dco_decode_u_32(arr[20]),
-      dstSampleRate: dco_decode_u_32(arr[21]),
-      channels: dco_decode_u_16(arr[22]),
-      wireFormat: dco_decode_String(arr[23]),
-      formatGen: dco_decode_u_16(arr[24]),
-      targetBufferMs: dco_decode_f_64(arr[25]),
-      bufferLevelMs: dco_decode_f_64(arr[26]),
-      driftPpm: dco_decode_f_64(arr[27]),
-      rttMs: dco_decode_f_64(arr[28]),
-      outputLatencyMs: dco_decode_f_64(arr[29]),
-      estimatedE2ELatencyMs: dco_decode_f_64(arr[30]),
-      latWireMs: dco_decode_f_64(arr[31]),
-      latJitterBufferMs: dco_decode_f_64(arr[32]),
-      latSinkQueueMs: dco_decode_f_64(arr[33]),
-      latResamplerMs: dco_decode_f_64(arr[34]),
-      latOutputMs: dco_decode_f_64(arr[35]),
-      latSenderMs: dco_decode_f_64(arr[36]),
-      underruns: dco_decode_u_64(arr[37]),
-      overruns: dco_decode_u_64(arr[38]),
-      packetsSent: dco_decode_u_64(arr[39]),
-      rmsDbfs: dco_decode_f_32(arr[40]),
-      peakDbfs: dco_decode_f_32(arr[41]),
-      aaudioSharingMode: dco_decode_opt_String(arr[42]),
-      aaudioBurstFrames: dco_decode_u_32(arr[43]),
-      audioPriorityDenied: dco_decode_bool(arr[44]),
-      encrypted: dco_decode_bool(arr[45]),
-      sasCode: dco_decode_opt_String(arr[46]),
-      peerName: dco_decode_opt_String(arr[47]),
-      localDeviceName: dco_decode_String(arr[48]),
-      localFingerprint: dco_decode_String(arr[49]),
-      pendingPair: dco_decode_opt_box_autoadd_ffi_pending_pair(arr[50]),
+      usbReverseReady: dco_decode_list_String(arr[4]),
+      usbReverseError: dco_decode_opt_String(arr[5]),
+      packetsReceived: dco_decode_u_64(arr[6]),
+      packetsLost: dco_decode_u_64(arr[7]),
+      outOfOrder: dco_decode_u_64(arr[8]),
+      jitterP50Ms: dco_decode_f_64(arr[9]),
+      jitterP99Ms: dco_decode_f_64(arr[10]),
+      jitterMaxMs: dco_decode_f_64(arr[11]),
+      maxGapMs: dco_decode_f_64(arr[12]),
+      clockSkewPpm: dco_decode_opt_box_autoadd_f_64(arr[13]),
+      lastProbeSummary: dco_decode_opt_String(arr[14]),
+      lastError: dco_decode_opt_String(arr[15]),
+      reconnectAttempt: dco_decode_u_32(arr[16]),
+      playbackMuted: dco_decode_bool(arr[17]),
+      role: dco_decode_String(arr[18]),
+      peerAddr: dco_decode_opt_String(arr[19]),
+      transportMode: dco_decode_String(arr[20]),
+      captureMode: dco_decode_opt_String(arr[21]),
+      srcSampleRate: dco_decode_u_32(arr[22]),
+      dstSampleRate: dco_decode_u_32(arr[23]),
+      channels: dco_decode_u_16(arr[24]),
+      wireFormat: dco_decode_String(arr[25]),
+      formatGen: dco_decode_u_16(arr[26]),
+      targetBufferMs: dco_decode_f_64(arr[27]),
+      bufferLevelMs: dco_decode_f_64(arr[28]),
+      driftPpm: dco_decode_f_64(arr[29]),
+      rttMs: dco_decode_f_64(arr[30]),
+      outputLatencyMs: dco_decode_f_64(arr[31]),
+      estimatedE2ELatencyMs: dco_decode_f_64(arr[32]),
+      latWireMs: dco_decode_f_64(arr[33]),
+      latJitterBufferMs: dco_decode_f_64(arr[34]),
+      latSinkQueueMs: dco_decode_f_64(arr[35]),
+      latResamplerMs: dco_decode_f_64(arr[36]),
+      latOutputMs: dco_decode_f_64(arr[37]),
+      latSenderMs: dco_decode_f_64(arr[38]),
+      underruns: dco_decode_u_64(arr[39]),
+      overruns: dco_decode_u_64(arr[40]),
+      packetsSent: dco_decode_u_64(arr[41]),
+      rmsDbfs: dco_decode_f_32(arr[42]),
+      peakDbfs: dco_decode_f_32(arr[43]),
+      aaudioSharingMode: dco_decode_opt_String(arr[44]),
+      aaudioBurstFrames: dco_decode_u_32(arr[45]),
+      audioPriorityDenied: dco_decode_bool(arr[46]),
+      encrypted: dco_decode_bool(arr[47]),
+      sasCode: dco_decode_opt_String(arr[48]),
+      peerName: dco_decode_opt_String(arr[49]),
+      localDeviceName: dco_decode_String(arr[50]),
+      localFingerprint: dco_decode_String(arr[51]),
+      pendingPair: dco_decode_opt_box_autoadd_ffi_pending_pair(arr[52]),
       awaitingPairConfirmation: dco_decode_opt_box_autoadd_ffi_awaiting_pair(
-        arr[51],
+        arr[53],
       ),
       lastPairedPeer: dco_decode_opt_box_autoadd_ffi_paired_peer_notice(
-        arr[52],
+        arr[54],
       ),
-      adaptiveJitterEnabled: dco_decode_bool(arr[53]),
-      multiDevicePolicy: dco_decode_String(arr[54]),
-      adaptiveTargetMs: dco_decode_f_64(arr[55]),
-      screenOff: dco_decode_bool(arr[56]),
-      redundancyMode: dco_decode_String(arr[57]),
-      redundancyActive: dco_decode_bool(arr[58]),
-      redundancyRecovered: dco_decode_u_64(arr[59]),
-      qosActive: dco_decode_bool(arr[60]),
-      audioRouteName: dco_decode_opt_String(arr[61]),
-      isBluetoothRoute: dco_decode_bool(arr[62]),
+      adaptiveJitterEnabled: dco_decode_bool(arr[55]),
+      multiDevicePolicy: dco_decode_String(arr[56]),
+      adaptiveTargetMs: dco_decode_f_64(arr[57]),
+      screenOff: dco_decode_bool(arr[58]),
+      redundancyMode: dco_decode_String(arr[59]),
+      redundancyActive: dco_decode_bool(arr[60]),
+      redundancyRecovered: dco_decode_u_64(arr[61]),
+      qosActive: dco_decode_bool(arr[62]),
+      audioRouteName: dco_decode_opt_String(arr[63]),
+      isBluetoothRoute: dco_decode_bool(arr[64]),
+    );
+  }
+
+  @protected
+  FfiFirewallFixResult dco_decode_ffi_firewall_fix_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return FfiFirewallFixResult(
+      outcome: dco_decode_String(arr[0]),
+      status: dco_decode_opt_box_autoadd_ffi_firewall_status(arr[1]),
+      message: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
+  FfiFirewallStatus dco_decode_ffi_firewall_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return FfiFirewallStatus(
+      verdict: dco_decode_String(arr[0]),
+      exePath: dco_decode_String(arr[1]),
+      profiles: dco_decode_list_String(arr[2]),
     );
   }
 
@@ -1293,6 +1494,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FfiFirewallStatus? dco_decode_opt_box_autoadd_ffi_firewall_status(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_ffi_firewall_status(raw);
+  }
+
+  @protected
   FfiPairedPeerNotice? dco_decode_opt_box_autoadd_ffi_paired_peer_notice(
     dynamic raw,
   ) {
@@ -1374,6 +1583,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FfiFirewallStatus sse_decode_box_autoadd_ffi_firewall_status(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_ffi_firewall_status(deserializer));
+  }
+
+  @protected
   FfiPairedPeerNotice sse_decode_box_autoadd_ffi_paired_peer_notice(
     SseDeserializer deserializer,
   ) {
@@ -1405,8 +1622,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FfiAppSettings sse_decode_ffi_app_settings(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_deviceName = sse_decode_String(deserializer);
-    var var_autoConnectTrusted = sse_decode_bool(deserializer);
-    var var_autoStartReceiverOnLaunch = sse_decode_bool(deserializer);
+    var var_defaultRole = sse_decode_String(deserializer);
+    var var_autoEnterRole = sse_decode_bool(deserializer);
     var var_autoReconnect = sse_decode_bool(deserializer);
     var var_muteLocalOnStream = sse_decode_bool(deserializer);
     var var_closeToTray = sse_decode_bool(deserializer);
@@ -1429,8 +1646,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_liquidGlassQuality = sse_decode_String(deserializer);
     return FfiAppSettings(
       deviceName: var_deviceName,
-      autoConnectTrusted: var_autoConnectTrusted,
-      autoStartReceiverOnLaunch: var_autoStartReceiverOnLaunch,
+      defaultRole: var_defaultRole,
+      autoEnterRole: var_autoEnterRole,
       autoReconnect: var_autoReconnect,
       muteLocalOnStream: var_muteLocalOnStream,
       closeToTray: var_closeToTray,
@@ -1511,6 +1728,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_state = sse_decode_String(deserializer);
     var var_platform = sse_decode_String(deserializer);
     var var_bindAddr = sse_decode_opt_String(deserializer);
+    var var_usbReverseReady = sse_decode_list_String(deserializer);
+    var var_usbReverseError = sse_decode_opt_String(deserializer);
     var var_packetsReceived = sse_decode_u_64(deserializer);
     var var_packetsLost = sse_decode_u_64(deserializer);
     var var_outOfOrder = sse_decode_u_64(deserializer);
@@ -1580,6 +1799,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       state: var_state,
       platform: var_platform,
       bindAddr: var_bindAddr,
+      usbReverseReady: var_usbReverseReady,
+      usbReverseError: var_usbReverseError,
       packetsReceived: var_packetsReceived,
       packetsLost: var_packetsLost,
       outOfOrder: var_outOfOrder,
@@ -1639,6 +1860,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       qosActive: var_qosActive,
       audioRouteName: var_audioRouteName,
       isBluetoothRoute: var_isBluetoothRoute,
+    );
+  }
+
+  @protected
+  FfiFirewallFixResult sse_decode_ffi_firewall_fix_result(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_outcome = sse_decode_String(deserializer);
+    var var_status = sse_decode_opt_box_autoadd_ffi_firewall_status(
+      deserializer,
+    );
+    var var_message = sse_decode_opt_String(deserializer);
+    return FfiFirewallFixResult(
+      outcome: var_outcome,
+      status: var_status,
+      message: var_message,
+    );
+  }
+
+  @protected
+  FfiFirewallStatus sse_decode_ffi_firewall_status(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_verdict = sse_decode_String(deserializer);
+    var var_exePath = sse_decode_String(deserializer);
+    var var_profiles = sse_decode_list_String(deserializer);
+    return FfiFirewallStatus(
+      verdict: var_verdict,
+      exePath: var_exePath,
+      profiles: var_profiles,
     );
   }
 
@@ -1827,6 +2080,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FfiFirewallStatus? sse_decode_opt_box_autoadd_ffi_firewall_status(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_ffi_firewall_status(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   FfiPairedPeerNotice? sse_decode_opt_box_autoadd_ffi_paired_peer_notice(
     SseDeserializer deserializer,
   ) {
@@ -1924,6 +2190,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_ffi_firewall_status(
+    FfiFirewallStatus self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ffi_firewall_status(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_ffi_paired_peer_notice(
     FfiPairedPeerNotice self,
     SseSerializer serializer,
@@ -1960,8 +2235,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.deviceName, serializer);
-    sse_encode_bool(self.autoConnectTrusted, serializer);
-    sse_encode_bool(self.autoStartReceiverOnLaunch, serializer);
+    sse_encode_String(self.defaultRole, serializer);
+    sse_encode_bool(self.autoEnterRole, serializer);
     sse_encode_bool(self.autoReconnect, serializer);
     sse_encode_bool(self.muteLocalOnStream, serializer);
     sse_encode_bool(self.closeToTray, serializer);
@@ -2032,6 +2307,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.state, serializer);
     sse_encode_String(self.platform, serializer);
     sse_encode_opt_String(self.bindAddr, serializer);
+    sse_encode_list_String(self.usbReverseReady, serializer);
+    sse_encode_opt_String(self.usbReverseError, serializer);
     sse_encode_u_64(self.packetsReceived, serializer);
     sse_encode_u_64(self.packetsLost, serializer);
     sse_encode_u_64(self.outOfOrder, serializer);
@@ -2097,6 +2374,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.qosActive, serializer);
     sse_encode_opt_String(self.audioRouteName, serializer);
     sse_encode_bool(self.isBluetoothRoute, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_firewall_fix_result(
+    FfiFirewallFixResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.outcome, serializer);
+    sse_encode_opt_box_autoadd_ffi_firewall_status(self.status, serializer);
+    sse_encode_opt_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_ffi_firewall_status(
+    FfiFirewallStatus self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.verdict, serializer);
+    sse_encode_String(self.exePath, serializer);
+    sse_encode_list_String(self.profiles, serializer);
   }
 
   @protected
@@ -2247,6 +2546,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_ffi_awaiting_pair(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_ffi_firewall_status(
+    FfiFirewallStatus? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_ffi_firewall_status(self, serializer);
     }
   }
 

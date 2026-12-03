@@ -37,6 +37,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FfiAwaitingPair dco_decode_box_autoadd_ffi_awaiting_pair(dynamic raw);
 
   @protected
+  FfiFirewallStatus dco_decode_box_autoadd_ffi_firewall_status(dynamic raw);
+
+  @protected
   FfiPairedPeerNotice dco_decode_box_autoadd_ffi_paired_peer_notice(
     dynamic raw,
   );
@@ -64,6 +67,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FfiEngineSnapshot dco_decode_ffi_engine_snapshot(dynamic raw);
+
+  @protected
+  FfiFirewallFixResult dco_decode_ffi_firewall_fix_result(dynamic raw);
+
+  @protected
+  FfiFirewallStatus dco_decode_ffi_firewall_status(dynamic raw);
 
   @protected
   FfiPairedPeerNotice dco_decode_ffi_paired_peer_notice(dynamic raw);
@@ -105,6 +114,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FfiAwaitingPair? dco_decode_opt_box_autoadd_ffi_awaiting_pair(dynamic raw);
+
+  @protected
+  FfiFirewallStatus? dco_decode_opt_box_autoadd_ffi_firewall_status(
+    dynamic raw,
+  );
 
   @protected
   FfiPairedPeerNotice? dco_decode_opt_box_autoadd_ffi_paired_peer_notice(
@@ -149,6 +163,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FfiFirewallStatus sse_decode_box_autoadd_ffi_firewall_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FfiPairedPeerNotice sse_decode_box_autoadd_ffi_paired_peer_notice(
     SseDeserializer deserializer,
   );
@@ -180,6 +199,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FfiEngineSnapshot sse_decode_ffi_engine_snapshot(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FfiFirewallFixResult sse_decode_ffi_firewall_fix_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FfiFirewallStatus sse_decode_ffi_firewall_status(
     SseDeserializer deserializer,
   );
 
@@ -235,6 +264,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FfiFirewallStatus? sse_decode_opt_box_autoadd_ffi_firewall_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FfiPairedPeerNotice? sse_decode_opt_box_autoadd_ffi_paired_peer_notice(
     SseDeserializer deserializer,
   );
@@ -284,6 +318,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_ffi_firewall_status(
+    FfiFirewallStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_ffi_paired_peer_notice(
     FfiPairedPeerNotice self,
     SseSerializer serializer,
@@ -328,6 +368,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_ffi_engine_snapshot(
     FfiEngineSnapshot self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_firewall_fix_result(
+    FfiFirewallFixResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_firewall_status(
+    FfiFirewallStatus self,
     SseSerializer serializer,
   );
 
@@ -394,6 +446,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_ffi_awaiting_pair(
     FfiAwaitingPair? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_ffi_firewall_status(
+    FfiFirewallStatus? self,
     SseSerializer serializer,
   );
 

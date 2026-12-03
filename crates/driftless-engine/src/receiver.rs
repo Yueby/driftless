@@ -7,6 +7,7 @@ use crate::transport::{
 };
 use crate::trust::TrustStore;
 use crate::udp_probe::bind_udp;
+use crate::usb::UsbReverseKeeper;
 use crate::{EngineState, JitterSettings, LatencyBreakdown, MultiDevicePolicy, Status};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use driftless_core::conceal::Concealer;
@@ -58,6 +59,7 @@ pub struct ReceiverConfig {
     pub adaptive_jitter: bool,
     pub allow_unencrypted: bool,
     pub enable_mdns: bool,
+    pub usb_reverse: bool,
     pub pair_confirm_timeout: Duration,
     pub pair_reject_cooldown: Duration,
 }
@@ -372,6 +374,16 @@ fn run(
         status.snapshot.target_buffer_ms = receiver.target();
         publish_output(&mut status, output.as_ref().unwrap());
     }
+    let _usb_reverse = if config.usb_reverse {
+        UsbReverseKeeper::start(receiver.bind_addr.port(), Arc::clone(&receiver.status))
+            .inspect_err(|error| {
+                receiver.status.write().unwrap().snapshot.usb_reverse_error =
+                    Some(error.to_string());
+            })
+            .ok()
+    } else {
+        None
+    };
     let _ = ready.send(Ok(()));
     let (handover_tx, handover_rx) = mpsc::sync_channel(2);
     let mut sessions = ControlSessions {

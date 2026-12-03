@@ -5,8 +5,11 @@ import 'package:driftless/src/ui/appearance_view.dart';
 import 'package:driftless/src/ui/dashboard_view.dart';
 import 'package:driftless/src/ui/device_merge.dart';
 import 'package:driftless/src/ui/diagnostics_view.dart';
+import 'package:driftless/src/ui/firewall_card.dart';
 import 'package:driftless/src/ui/glyphs.dart';
 import 'package:driftless/src/ui/l10n.dart';
+import 'package:driftless/src/ui/reverse_transfer_card.dart';
+import 'package:driftless/src/ui/role_switch_bar.dart';
 import 'package:driftless/src/ui/settings_view.dart';
 import 'package:driftless/src/ui/widgets.dart';
 import 'package:driftless/src/update/app_version.dart';
@@ -20,10 +23,15 @@ import 'package:prism_ui/prism_ui.dart';
 FfiEngineSnapshot _snapshot({
   String state = 'Sending',
   String platform = 'windows',
+  String transportMode = 'udp',
+  List<String> usbReverseReady = const [],
+  String? usbReverseError,
 }) => FfiEngineSnapshot(
   instanceId: BigInt.one,
   state: state,
   platform: platform,
+  usbReverseReady: usbReverseReady,
+  usbReverseError: usbReverseError,
   packetsReceived: BigInt.from(4200),
   packetsLost: BigInt.from(2),
   outOfOrder: BigInt.zero,
@@ -35,7 +43,7 @@ FfiEngineSnapshot _snapshot({
   playbackMuted: false,
   role: platform == 'android' ? 'receiver' : 'sender',
   peerAddr: '192.168.31.168:19480',
-  transportMode: 'udp',
+  transportMode: transportMode,
   captureMode: 'process_loopback',
   srcSampleRate: 48000,
   dstSampleRate: 48000,
@@ -322,8 +330,8 @@ SettingsView _buildSettings(
     busy: false,
     isReceiverRunning: false,
     isSenderRunning: false,
-    autoConnectTrusted: true,
-    autoStartReceiverOnLaunch: false,
+    defaultRole: '',
+    autoEnterRole: true,
     autoReconnect: true,
     muteLocalOnStream: true,
     closeToTray: true,
@@ -345,8 +353,8 @@ SettingsView _buildSettings(
     selectedDeviceId: null,
     loadingEndpoints: false,
     appearanceSummary: '深色 · 天蓝 · 标准玻璃',
-    onAutoConnectTrustedChanged: (_) {},
-    onAutoStartReceiverOnLaunchChanged: (_) {},
+    onDefaultRoleChanged: (_) {},
+    onAutoEnterRoleChanged: (_) {},
     onAutoReconnectChanged: (_) {},
     onMuteLocalOnStreamChanged: (_) {},
     onCloseToTrayChanged: (_) {},
@@ -763,8 +771,9 @@ void main() {
           diagCard('引擎与网络'),
           diagCard('音频硬件探测'),
           diagCard('UDP 抖动探针'),
-          diagCard('实验功能：反向传输'),
         ];
+        expect(find.byType(ReverseTransferCard), findsNothing);
+        expect(find.text('实验功能：反向传输'), findsNothing);
         for (var i = 1; i < cards.length; i++) {
           expect(cards[i].left, closeTo(cards[0].left, 0.5));
           expect(cards[i].right, closeTo(cards[0].right, 0.5));
@@ -925,7 +934,6 @@ void main() {
             true,
             true,
             DiagnosticsView(
-              isAndroid: false,
               snapshot: _snapshot(),
               instanceId: BigInt.one,
               localIps: const ['192.168.31.10'],
@@ -935,14 +943,12 @@ void main() {
               audioProbeError: null,
               udpPortController: udpPort,
               udpMessage: null,
-              receiverPortController: portCtrl,
               onRefreshNetwork: () {},
               onProbeTryExclusiveChanged: (_) {},
               onRunAudioProbe: () {},
               onStartUdpProbe: () {},
               onStopUdpProbe: () {},
               onExportLatencyTrace: () async => '',
-              onToggleReverseReceiver: () {},
             ),
           ),
           (
@@ -978,6 +984,310 @@ void main() {
                 '${error is FlutterError ? error.toStringDeep() : error}',
           );
         }
+      }
+    },
+  );
+
+  testWidgets(
+    'Dashboard role switch and promoted Windows-receive / Android-send panels render cleanly across 390, 900, 1920 at 1.35x text scale',
+    (tester) async {
+      final portCtrl = TextEditingController(text: '19480');
+      final barNotifier = ValueNotifier<int>(0);
+      final loadingNotifier = ValueNotifier<bool>(false);
+      addTearDown(() {
+        portCtrl.dispose();
+        barNotifier.dispose();
+        loadingNotifier.dispose();
+        tester.binding.setSurfaceSize(null);
+      });
+
+      const pc = FfiDiscoveredReceiver(
+        fullname: 'Studio-PC._driftless._tcp.local.',
+        name: 'Studio PC',
+        host: '192.168.31.10',
+        port: 19480,
+        fingerprint: 'AB12-CD34',
+        pubkeyB64: 'pk-win',
+        trusted: true,
+      );
+
+      for (final size in const [
+        Size(390, 844),
+        Size(900, 760),
+        Size(1920, 1080),
+      ]) {
+        await tester.binding.setSurfaceSize(size);
+
+        // 1) Windows receive role (streaming over USB -> role switch locked + USB ready row)
+        final winReceiveSnap = _snapshot(
+          state: 'ReceivingStreaming',
+          platform: 'windows',
+          transportMode: 'usb_tcp',
+          usbReverseReady: const ['SER-PAD'],
+        );
+        await tester.pumpWidget(
+          _buildAppShell(
+            size: size,
+            title: dashboardRoleAppBarTitle('receive'),
+            maxWidth: null,
+            showRefresh: true,
+            barNotifier: barNotifier,
+            loadingNotifier: loadingNotifier,
+            textScale: 1.35,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: size.width < 680 ? AppSpacing.md : AppSpacing.lg,
+              children: [
+                DashboardRoleBar(
+                  role: 'receive',
+                  isAndroid: false,
+                  snapshot: winReceiveSnap,
+                  onRoleChanged: (_) {},
+                ),
+                ReverseTransferCard(
+                  isAndroid: false,
+                  snapshot: winReceiveSnap,
+                  localIps: const ['192.168.31.10', '10.0.0.8'],
+                  receiverPortController: portCtrl,
+                  usbDeviceNames: const {'SER-PAD': 'Xiaomi Pad 6 Pro'},
+                  onToggleReceiver: () {},
+                  onRefreshDiscovery: () {},
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Windows receive overflow at $size with 1.35x textScale',
+        );
+        expect(find.text('仪表盘 · 接收'), findsOneWidget);
+        expect(find.text('接收运行中 · 请先停止当前连接再切换'), findsOneWidget);
+        expect(find.text('USB 已就绪 · Xiaomi Pad 6 Pro'), findsOneWidget);
+
+        if (size.width >= 1920) {
+          final settingsCard = tester.getRect(
+            find
+                .ancestor(
+                  of: find.text('接收设置'),
+                  matching: find.byType(SectionCard),
+                )
+                .first,
+          );
+          final telemetryCard = tester.getRect(
+            find
+                .ancestor(
+                  of: find.text('接收状态'),
+                  matching: find.byType(SectionCard),
+                )
+                .first,
+          );
+          expect(telemetryCard.left, greaterThan(settingsCard.right));
+        }
+
+        // 2) Android send role (idle with USB available -> TransportModeSwitch + offline trusted PC)
+        final androidSendSnap = _snapshot(state: 'Idle', platform: 'android');
+        final offlineTrusted = FfiTrustedPeer(
+          pubkeyB64: 'pk-offline',
+          fingerprint: '1122-3344',
+          name: 'Workstation PC',
+          pairedAtEpochSecs: BigInt.zero,
+          lastSeenEpochSecs: BigInt.zero,
+        );
+        await tester.pumpWidget(
+          _buildAppShell(
+            size: size,
+            title: dashboardRoleAppBarTitle('send'),
+            maxWidth: null,
+            showRefresh: true,
+            barNotifier: barNotifier,
+            loadingNotifier: loadingNotifier,
+            textScale: 1.35,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: size.width < 680 ? AppSpacing.md : AppSpacing.lg,
+              children: [
+                DashboardRoleBar(
+                  role: 'send',
+                  isAndroid: true,
+                  snapshot: androidSendSnap,
+                  onRoleChanged: (_) {},
+                ),
+                ReverseTransferCard(
+                  isAndroid: true,
+                  snapshot: androidSendSnap,
+                  localIps: const ['192.168.31.168'],
+                  discoveredReceivers: const [pc],
+                  trustedPeers: [offlineTrusted],
+                  probeUsbReverse: () async => true,
+                  onStartTarget: (_, _) {},
+                  onStopSender: () {},
+                  onRefreshDiscovery: () {},
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Android send overflow at $size with 1.35x textScale',
+        );
+        expect(find.text('仪表盘 · 发送'), findsOneWidget);
+        expect(find.text('将此设备的声音发送到附近电脑'), findsOneWidget);
+        expect(find.text('Workstation PC'), findsOneWidget);
+        expect(find.text('有线'), findsNWidgets(2));
+
+        if (size.width >= 1920) {
+          final sourceCard = tester.getRect(
+            find
+                .ancestor(
+                  of: find.text('声源设置'),
+                  matching: find.byType(SectionCard),
+                )
+                .first,
+          );
+          final telemetryCard = tester.getRect(
+            find
+                .ancestor(
+                  of: find.text('发送状态'),
+                  matching: find.byType(SectionCard),
+                )
+                .first,
+          );
+          expect(telemetryCard.left, greaterThan(sourceCard.right));
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'Windows firewall Diagnostics card and receive-panel waiting hint render cleanly across 390, 900, 1920 at 1.35x text scale',
+    (tester) async {
+      final portCtrl = TextEditingController(text: '19480');
+      final udpPort = TextEditingController(text: '19480');
+      final barNotifier = ValueNotifier<int>(0);
+      final loadingNotifier = ValueNotifier<bool>(false);
+      addTearDown(() {
+        portCtrl.dispose();
+        udpPort.dispose();
+        barNotifier.dispose();
+        loadingNotifier.dispose();
+        tester.binding.setSurfaceSize(null);
+      });
+
+      final firewallController = FirewallController(
+        checkFirewall: () async => const FfiFirewallStatus(
+          verdict: 'no_allow_for_profile',
+          exePath: r'C:\Driftless\driftless.exe',
+          profiles: ['Private', 'Public', 'Domain'],
+        ),
+        fixFirewall: () async => const FfiFirewallFixResult(
+          outcome: 'failed',
+          message: 'Elevated firewall command failed (exit code 1)',
+        ),
+        removeFirewallRule: () async =>
+            const FfiFirewallFixResult(outcome: 'cancelled'),
+      );
+      addTearDown(firewallController.dispose);
+      await firewallController.check();
+      await firewallController.fix();
+
+      for (final size in const [
+        Size(390, 844),
+        Size(900, 760),
+        Size(1920, 1080),
+      ]) {
+        await tester.binding.setSurfaceSize(size);
+
+        // 1) DiagnosticsView with FirewallCard (profiles + primary action + UAC copy + warning notice)
+        await tester.pumpWidget(
+          _buildAppShell(
+            size: size,
+            title: '网络与硬件诊断',
+            maxWidth: AdaptivePageScrollView.singleColumnMaxWidth,
+            hasBackButton: true,
+            showRefresh: true,
+            barNotifier: barNotifier,
+            loadingNotifier: loadingNotifier,
+            textScale: 1.35,
+            child: DiagnosticsView(
+              snapshot: _snapshot(platform: 'windows'),
+              instanceId: BigInt.one,
+              localIps: const ['192.168.31.10'],
+              networkError: null,
+              probeTryExclusive: false,
+              audioProbeBusy: false,
+              audioProbeError: null,
+              udpPortController: udpPort,
+              udpMessage: null,
+              onRefreshNetwork: () {},
+              onProbeTryExclusiveChanged: (_) {},
+              onRunAudioProbe: () {},
+              onStartUdpProbe: () {},
+              onStopUdpProbe: () {},
+              onExportLatencyTrace: () async => '',
+              firewallController: firewallController,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'FirewallCard overflow at $size with 1.35x textScale',
+        );
+        expect(find.text('入站防火墙'), findsOneWidget);
+        expect(find.text('一键放行'), findsOneWidget);
+        expect(find.text('专用'), findsOneWidget);
+        expect(find.text('公用'), findsOneWidget);
+        expect(find.text('域'), findsOneWidget);
+
+        // 2) Windows receive panel with waiting firewall hint + 去诊断 button
+        final waitingSnap = _snapshot(
+          state: 'ReceivingWaiting',
+          platform: 'windows',
+        );
+        await tester.pumpWidget(
+          _buildAppShell(
+            size: size,
+            title: dashboardRoleAppBarTitle('receive'),
+            maxWidth: null,
+            showRefresh: true,
+            barNotifier: barNotifier,
+            loadingNotifier: loadingNotifier,
+            textScale: 1.35,
+            child: ReverseTransferCard(
+              isAndroid: false,
+              snapshot: waitingSnap,
+              localIps: const ['192.168.31.10', '10.0.0.8'],
+              receiverPortController: portCtrl,
+              firewallVerdict: 'no_allow_for_profile',
+              firewallHintDelay: Duration.zero,
+              onOpenDiagnostics: () {},
+              onToggleReceiver: () {},
+              onRefreshDiscovery: () {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(
+          tester.takeException(),
+          isNull,
+          reason:
+              'Windows receive firewall hint overflow at $size with 1.35x textScale',
+        );
+        expect(
+          find.text(
+            '还没有设备连接。可能被 Windows 防火墙拦截，可以去「诊断」一键放行，或改用 USB 连接。',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('去诊断'), findsOneWidget);
       }
     },
   );

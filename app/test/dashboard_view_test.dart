@@ -3,6 +3,7 @@ import 'package:driftless/src/ui/dashboard_view.dart';
 import 'package:driftless/src/ui/device_merge.dart';
 import 'package:driftless/src/ui/glyphs.dart';
 import 'package:driftless/src/ui/l10n.dart';
+import 'package:driftless/src/ui/transport_mode_switch.dart';
 import 'package:driftless/src/ui/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +46,7 @@ FfiEngineSnapshot _snapshot({
   instanceId: BigInt.one,
   state: state,
   platform: platform,
+  usbReverseReady: const [],
   packetsReceived: BigInt.from(100),
   packetsLost: BigInt.zero,
   outOfOrder: BigInt.zero,
@@ -607,6 +609,82 @@ void main() {
       expect(heroTops[0], closeTo(84.0, 0.5));
       expect(heroTops[1], closeTo(heroTops[0], 0.5));
       expect(heroTops[2], closeTo(heroTops[0], 0.5));
+    },
+  );
+
+  testWidgets(
+    'Windows dashboard merged device row renders shared TransportModeSwitch and triggers USB/LAN selection',
+    (tester) async {
+      final portCtrl = TextEditingController(text: '19480');
+      addTearDown(portCtrl.dispose);
+
+      const usb = FfiUsbDevice(
+        serial: 'SER-PAD',
+        model: 'Xiaomi Pad',
+        state: 'device',
+        lanIps: ['192.168.31.168'],
+      );
+      const lan = FfiDiscoveredReceiver(
+        fullname: 'Pad._driftless._tcp.local.',
+        name: 'Xiaomi Pad',
+        host: '192.168.31.168',
+        port: 19480,
+        fingerprint: '1122-3344',
+        pubkeyB64: 'pk-pad',
+        trusted: true,
+      );
+
+      final selectedModes = <DeviceTransportMode>[];
+
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(1280, 800),
+          child: DashboardView(
+            isAndroid: false,
+            snapshot: _snapshot(),
+            localIps: const ['192.168.31.10'],
+            latencyHistory: List<double>.filled(36, 0),
+            latencyRevision: 0,
+            levelHistory: List<double>.filled(36, 0),
+            levelRevision: 0,
+            receiverPortController: portCtrl,
+            targetBufferMs: 24,
+            adaptiveJitterEnabled: true,
+            isReceiverRunning: false,
+            lastTarget: null,
+            discoveryOrder: const {},
+            lastTrustedHosts: const {},
+            captureMode: 'process_loopback',
+            redundancyMode: 'auto',
+            isSenderRunning: false,
+            discoveredReceivers: const [lan],
+            usbDevices: const [usb],
+            activeUsbSerial: null,
+            usbDeviceNames: const {},
+            trustedPeers: const [],
+            preferredPeerPubkey: null,
+            busy: false,
+            busyStarting: false,
+            cancellingPair: false,
+            onBufferPresetChanged: (_) {},
+            onAdaptiveJitterChanged: (_) {},
+            onToggleReceiver: () {},
+            onRevokeTrustedPeer: (_) {},
+            onSelectDevice: (_, mode) => selectedModes.add(mode),
+            onRefreshDiscovery: () {},
+            onToggleSender: () {},
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.byType(TransportModeSwitch), findsOneWidget);
+      await tester.tap(find.text('有线'));
+      await tester.tap(find.text('无线'));
+      expect(selectedModes, [DeviceTransportMode.usb, DeviceTransportMode.lan]);
     },
   );
 }

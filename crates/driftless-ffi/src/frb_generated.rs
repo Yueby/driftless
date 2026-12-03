@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1963919026;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1990748055;
 
 // Section: executor
 
@@ -47,6 +47,38 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__check_firewall_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "check_firewall",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::check_firewall())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__engine_instance_id_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -134,6 +166,38 @@ fn wire__crate__api__ffi_engine_snapshot_default_impl(
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>(crate::api::FfiEngineSnapshot::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__fix_firewall_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "fix_firewall",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::fix_firewall())?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -375,6 +439,38 @@ fn wire__crate__api__list_usb_devices_impl(
         },
     )
 }
+fn wire__crate__api__probe_usb_reverse_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "probe_usb_reverse",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::probe_usb_reverse())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__refresh_discovery_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -401,6 +497,38 @@ fn wire__crate__api__refresh_discovery_impl(
                 let output_ok = crate::api::refresh_discovery()?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__remove_firewall_rule_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "remove_firewall_rule",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::remove_firewall_rule())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -855,6 +983,47 @@ fn wire__crate__api__start_discovery_impl(
         },
     )
 }
+fn wire__crate__api__start_loopback_audio_sender_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "start_loopback_audio_sender",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_capture_mode = <String>::sse_decode(&mut deserializer);
+            let api_sample_format = <String>::sse_decode(&mut deserializer);
+            let api_expected_peer_pubkey_b64 = <String>::sse_decode(&mut deserializer);
+            let api_device_id = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::start_loopback_audio_sender(
+                        api_capture_mode,
+                        api_sample_format,
+                        api_expected_peer_pubkey_b64,
+                        api_device_id,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__start_udp_probe_receiver_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -998,8 +1167,8 @@ impl SseDecode for crate::api::FfiAppSettings {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_deviceName = <String>::sse_decode(deserializer);
-        let mut var_autoConnectTrusted = <bool>::sse_decode(deserializer);
-        let mut var_autoStartReceiverOnLaunch = <bool>::sse_decode(deserializer);
+        let mut var_defaultRole = <String>::sse_decode(deserializer);
+        let mut var_autoEnterRole = <bool>::sse_decode(deserializer);
         let mut var_autoReconnect = <bool>::sse_decode(deserializer);
         let mut var_muteLocalOnStream = <bool>::sse_decode(deserializer);
         let mut var_closeToTray = <bool>::sse_decode(deserializer);
@@ -1022,8 +1191,8 @@ impl SseDecode for crate::api::FfiAppSettings {
         let mut var_liquidGlassQuality = <String>::sse_decode(deserializer);
         return crate::api::FfiAppSettings {
             device_name: var_deviceName,
-            auto_connect_trusted: var_autoConnectTrusted,
-            auto_start_receiver_on_launch: var_autoStartReceiverOnLaunch,
+            default_role: var_defaultRole,
+            auto_enter_role: var_autoEnterRole,
             auto_reconnect: var_autoReconnect,
             mute_local_on_stream: var_muteLocalOnStream,
             close_to_tray: var_closeToTray,
@@ -1107,6 +1276,8 @@ impl SseDecode for crate::api::FfiEngineSnapshot {
         let mut var_state = <String>::sse_decode(deserializer);
         let mut var_platform = <String>::sse_decode(deserializer);
         let mut var_bindAddr = <Option<String>>::sse_decode(deserializer);
+        let mut var_usbReverseReady = <Vec<String>>::sse_decode(deserializer);
+        let mut var_usbReverseError = <Option<String>>::sse_decode(deserializer);
         let mut var_packetsReceived = <u64>::sse_decode(deserializer);
         let mut var_packetsLost = <u64>::sse_decode(deserializer);
         let mut var_outOfOrder = <u64>::sse_decode(deserializer);
@@ -1173,6 +1344,8 @@ impl SseDecode for crate::api::FfiEngineSnapshot {
             state: var_state,
             platform: var_platform,
             bind_addr: var_bindAddr,
+            usb_reverse_ready: var_usbReverseReady,
+            usb_reverse_error: var_usbReverseError,
             packets_received: var_packetsReceived,
             packets_lost: var_packetsLost,
             out_of_order: var_outOfOrder,
@@ -1232,6 +1405,34 @@ impl SseDecode for crate::api::FfiEngineSnapshot {
             qos_active: var_qosActive,
             audio_route_name: var_audioRouteName,
             is_bluetooth_route: var_isBluetoothRoute,
+        };
+    }
+}
+
+impl SseDecode for crate::api::FfiFirewallFixResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_outcome = <String>::sse_decode(deserializer);
+        let mut var_status = <Option<crate::api::FfiFirewallStatus>>::sse_decode(deserializer);
+        let mut var_message = <Option<String>>::sse_decode(deserializer);
+        return crate::api::FfiFirewallFixResult {
+            outcome: var_outcome,
+            status: var_status,
+            message: var_message,
+        };
+    }
+}
+
+impl SseDecode for crate::api::FfiFirewallStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_verdict = <String>::sse_decode(deserializer);
+        let mut var_exePath = <String>::sse_decode(deserializer);
+        let mut var_profiles = <Vec<String>>::sse_decode(deserializer);
+        return crate::api::FfiFirewallStatus {
+            verdict: var_verdict,
+            exe_path: var_exePath,
+            profiles: var_profiles,
         };
     }
 }
@@ -1419,6 +1620,17 @@ impl SseDecode for Option<crate::api::FfiAwaitingPair> {
     }
 }
 
+impl SseDecode for Option<crate::api::FfiFirewallStatus> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::FfiFirewallStatus>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::FfiPairedPeerNotice> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1490,13 +1702,18 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        2 => wire__crate__api__export_latency_trace_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__ffi_engine_snapshot_default_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__list_render_endpoints_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__run_audio_hardware_probe_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__start_audio_sender_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__start_usb_audio_sender_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__stop_engine_impl(port, ptr, rust_vec_len, data_len),
+        1 => wire__crate__api__check_firewall_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__export_latency_trace_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__ffi_engine_snapshot_default_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__fix_firewall_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__list_render_endpoints_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__probe_usb_reverse_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__remove_firewall_rule_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__run_audio_hardware_probe_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__start_audio_sender_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__start_loopback_audio_sender_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__start_usb_audio_sender_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__stop_engine_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1509,28 +1726,28 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => wire__crate__api__engine_instance_id_impl(ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__get_settings_impl(ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__get_snapshot_impl(ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__init_windows_tray_impl(ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__is_launch_at_startup_enabled_impl(ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__list_discovered_receivers_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__list_trusted_peers_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__list_usb_devices_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__refresh_discovery_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__respond_pairing_request_impl(ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__revoke_trusted_peer_impl(ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__save_settings_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__set_adaptive_jitter_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__set_close_to_tray_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__set_device_name_impl(ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__set_launch_at_startup_impl(ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__set_multi_device_policy_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__set_preferred_peer_impl(ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__set_target_buffer_ms_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__start_audio_receiver_impl(ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__start_discovery_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__start_udp_probe_receiver_impl(ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__engine_instance_id_impl(ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__get_settings_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__get_snapshot_impl(ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__init_windows_tray_impl(ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__is_launch_at_startup_enabled_impl(ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__list_discovered_receivers_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__list_trusted_peers_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__list_usb_devices_impl(ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__refresh_discovery_impl(ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__respond_pairing_request_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__revoke_trusted_peer_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__save_settings_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__set_adaptive_jitter_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__set_close_to_tray_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__set_device_name_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__set_launch_at_startup_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__set_multi_device_policy_impl(ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__set_preferred_peer_impl(ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__set_target_buffer_ms_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__start_audio_receiver_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__start_discovery_impl(ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__start_udp_probe_receiver_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1542,10 +1759,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::FfiAppSettings {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.device_name.into_into_dart().into_dart(),
-            self.auto_connect_trusted.into_into_dart().into_dart(),
-            self.auto_start_receiver_on_launch
-                .into_into_dart()
-                .into_dart(),
+            self.default_role.into_into_dart().into_dart(),
+            self.auto_enter_role.into_into_dart().into_dart(),
             self.auto_reconnect.into_into_dart().into_dart(),
             self.mute_local_on_stream.into_into_dart().into_dart(),
             self.close_to_tray.into_into_dart().into_dart(),
@@ -1649,6 +1864,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::FfiEngineSnapshot {
             self.state.into_into_dart().into_dart(),
             self.platform.into_into_dart().into_dart(),
             self.bind_addr.into_into_dart().into_dart(),
+            self.usb_reverse_ready.into_into_dart().into_dart(),
+            self.usb_reverse_error.into_into_dart().into_dart(),
             self.packets_received.into_into_dart().into_dart(),
             self.packets_lost.into_into_dart().into_dart(),
             self.out_of_order.into_into_dart().into_dart(),
@@ -1717,6 +1934,47 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::FfiEngineSnapshot>
     for crate::api::FfiEngineSnapshot
 {
     fn into_into_dart(self) -> crate::api::FfiEngineSnapshot {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::FfiFirewallFixResult {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.outcome.into_into_dart().into_dart(),
+            self.status.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::FfiFirewallFixResult
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::FfiFirewallFixResult>
+    for crate::api::FfiFirewallFixResult
+{
+    fn into_into_dart(self) -> crate::api::FfiFirewallFixResult {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::FfiFirewallStatus {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.verdict.into_into_dart().into_dart(),
+            self.exe_path.into_into_dart().into_dart(),
+            self.profiles.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::FfiFirewallStatus {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::FfiFirewallStatus>
+    for crate::api::FfiFirewallStatus
+{
+    fn into_into_dart(self) -> crate::api::FfiFirewallStatus {
         self
     }
 }
@@ -1836,8 +2094,8 @@ impl SseEncode for crate::api::FfiAppSettings {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.device_name, serializer);
-        <bool>::sse_encode(self.auto_connect_trusted, serializer);
-        <bool>::sse_encode(self.auto_start_receiver_on_launch, serializer);
+        <String>::sse_encode(self.default_role, serializer);
+        <bool>::sse_encode(self.auto_enter_role, serializer);
         <bool>::sse_encode(self.auto_reconnect, serializer);
         <bool>::sse_encode(self.mute_local_on_stream, serializer);
         <bool>::sse_encode(self.close_to_tray, serializer);
@@ -1900,6 +2158,8 @@ impl SseEncode for crate::api::FfiEngineSnapshot {
         <String>::sse_encode(self.state, serializer);
         <String>::sse_encode(self.platform, serializer);
         <Option<String>>::sse_encode(self.bind_addr, serializer);
+        <Vec<String>>::sse_encode(self.usb_reverse_ready, serializer);
+        <Option<String>>::sse_encode(self.usb_reverse_error, serializer);
         <u64>::sse_encode(self.packets_received, serializer);
         <u64>::sse_encode(self.packets_lost, serializer);
         <u64>::sse_encode(self.out_of_order, serializer);
@@ -1962,6 +2222,24 @@ impl SseEncode for crate::api::FfiEngineSnapshot {
         <bool>::sse_encode(self.qos_active, serializer);
         <Option<String>>::sse_encode(self.audio_route_name, serializer);
         <bool>::sse_encode(self.is_bluetooth_route, serializer);
+    }
+}
+
+impl SseEncode for crate::api::FfiFirewallFixResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.outcome, serializer);
+        <Option<crate::api::FfiFirewallStatus>>::sse_encode(self.status, serializer);
+        <Option<String>>::sse_encode(self.message, serializer);
+    }
+}
+
+impl SseEncode for crate::api::FfiFirewallStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.verdict, serializer);
+        <String>::sse_encode(self.exe_path, serializer);
+        <Vec<String>>::sse_encode(self.profiles, serializer);
     }
 }
 
@@ -2097,6 +2375,16 @@ impl SseEncode for Option<crate::api::FfiAwaitingPair> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::FfiAwaitingPair>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::FfiFirewallStatus> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::FfiFirewallStatus>::sse_encode(value, serializer);
         }
     }
 }

@@ -24,7 +24,7 @@ pub use sender::is_sender_connect_failure;
 pub use sender::{RedundancyMode, SenderCaptureMode, SenderConfig};
 pub use settings::{AppSettings, MultiDevicePolicy};
 pub use trust::TrustedPeer;
-pub use usb::UsbDevice;
+pub use usb::{probe_usb_reverse_at, UsbDevice, USB_REVERSE_DEVICE_PORT};
 
 use discovery::MdnsBrowser;
 use driftless_core::protocol::LatencyBreakdown;
@@ -61,6 +61,8 @@ pub struct EngineSnapshot {
     pub state: EngineState,
     pub platform: String,
     pub bind_addr: Option<String>,
+    pub usb_reverse_ready: Vec<String>,
+    pub usb_reverse_error: Option<String>,
     pub packets_received: u64,
     pub packets_lost: u64,
     pub out_of_order: u64,
@@ -130,6 +132,8 @@ impl Default for EngineSnapshot {
             state: EngineState::Idle,
             platform: std::env::consts::OS.into(),
             bind_addr: None,
+            usb_reverse_ready: Vec::new(),
+            usb_reverse_error: None,
             packets_received: 0,
             packets_lost: 0,
             out_of_order: 0,
@@ -238,8 +242,18 @@ impl Status {
     fn reset(&mut self, state: EngineState, role: &str) {
         self.set_state(state);
         self.receiver_peer_pubkey_b64 = None;
+        let (usb_reverse_ready, usb_reverse_error) = if state == EngineState::ReceivingStreaming {
+            (
+                std::mem::take(&mut self.snapshot.usb_reverse_ready),
+                self.snapshot.usb_reverse_error.take(),
+            )
+        } else {
+            (Vec::new(), None)
+        };
         self.snapshot = EngineSnapshot {
             instance_id: self.snapshot.instance_id,
+            usb_reverse_ready,
+            usb_reverse_error,
             last_probe_summary: self.snapshot.last_probe_summary.take(),
             local_device_name: std::mem::take(&mut self.snapshot.local_device_name),
             local_fingerprint: std::mem::take(&mut self.snapshot.local_fingerprint),
@@ -697,6 +711,19 @@ impl Engine {
     }
 
     pub fn start_audio_sender(&self, config: SenderConfig) -> io::Result<()> {
+        if config.media_transport == MediaTransport::TcpFramed
+            && config.usb_serial.is_none()
+            && transport::canonical_ip(config.target_addr.ip()).is_loopback()
+            && config.target_addr.port() == USB_REVERSE_DEVICE_PORT
+        {
+            usb::validate_reverse_peer_key(config.expected_peer_pubkey_b64.as_deref())?;
+            if !config.encrypted {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "USB reverse requires encryption",
+                ));
+            }
+        }
         let (ready, stop_flag) = {
             let mut worker = self.worker.lock().unwrap();
             Self::prepare_start(&mut worker)?;
@@ -726,6 +753,7 @@ impl Engine {
     }
 
     pub fn start_audio_receiver(&self, config: ReceiverConfig) -> io::Result<SocketAddr> {
+        usb::validate_receiver_port(config.port)?;
         receiver::validate_target(config.target_buffer_ms)?;
         let mut worker = self.worker.lock().unwrap();
         Self::prepare_start(&mut worker)?;
@@ -1112,6 +1140,7 @@ mod streaming_tests {
                 adaptive_jitter: false,
                 allow_unencrypted: true,
                 enable_mdns: false,
+                usb_reverse: false,
                 pair_confirm_timeout: PAIR_CONFIRM_TIMEOUT,
                 pair_reject_cooldown: PAIR_REJECT_COOLDOWN,
             })
@@ -1841,6 +1870,55 @@ mod streaming_tests {
     }
 
     #[test]
+    fn pinned_tcp_framed_loopback_streams_audio_without_adb() {
+        let receiver = Engine::new(1);
+        let sender = Engine::new(2);
+        let address = start_headless(&receiver, 48_000, false);
+        let receiver_key = receiver.trust.lock().unwrap().local_pubkey_b64();
+        let mut config = test_tone(address, Some(receiver_key), RedundancyMode::Off);
+        config.media_transport = MediaTransport::TcpFramed;
+
+        start_and_confirm(&receiver, &sender, config).unwrap();
+        assert_encrypted(&sender, &receiver);
+        let received = wait_for(&receiver, |snapshot| {
+            snapshot.packets_received > 10 && snapshot.peak_dbfs > -30.0
+        });
+        assert_eq!(received.transport_mode, "usb_tcp");
+    }
+
+    #[test]
+    fn tcp_framed_loopback_rejects_a_wrong_pinned_key_before_pairing_or_media() {
+        let receiver = Engine::new(1);
+        let sender = Engine::new(2);
+        let other = Engine::new(3);
+        let address = start_headless(&receiver, 48_000, false);
+        let wrong_key = other.trust.lock().unwrap().local_pubkey_b64();
+        let mut config = test_tone(address, Some(wrong_key), RedundancyMode::Off);
+        config.media_transport = MediaTransport::TcpFramed;
+
+        let error = sender.start_audio_sender(config).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(error.to_string().contains("身份公钥不匹配"));
+        let received = receiver.snapshot();
+        assert_eq!(received.state, EngineState::ReceivingWaiting);
+        assert!(received.pending_pair.is_none());
+        assert_eq!(received.packets_received, 0);
+    }
+
+    #[test]
+    fn reserved_usb_reverse_route_rejects_missing_or_invalid_pins() {
+        let sender = Engine::new(1);
+        let address = (Ipv4Addr::LOCALHOST, USB_REVERSE_DEVICE_PORT).into();
+        for key in [None, Some(""), Some("not-base64"), Some("AA==")] {
+            let mut config = test_tone(address, key.map(str::to_owned), RedundancyMode::Off);
+            config.media_transport = MediaTransport::TcpFramed;
+            let error = sender.start_audio_sender(config).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert!(error.to_string().contains("pinned"));
+        }
+    }
+
+    #[test]
     fn snapshots_preserve_local_metadata_across_receiver_start_and_stop() {
         let receiver = Engine::new(1);
         let before = receiver.snapshot();
@@ -1913,6 +1991,7 @@ mod streaming_tests {
                 adaptive_jitter,
                 allow_unencrypted: false,
                 enable_mdns: false,
+                usb_reverse: false,
                 pair_confirm_timeout,
                 pair_reject_cooldown,
             })
@@ -1935,6 +2014,7 @@ mod streaming_tests {
                 adaptive_jitter: false,
                 allow_unencrypted: false,
                 enable_mdns: false,
+                usb_reverse: false,
                 pair_confirm_timeout: PAIR_CONFIRM_TIMEOUT,
                 pair_reject_cooldown: PAIR_REJECT_COOLDOWN,
             })
@@ -1952,6 +2032,50 @@ mod streaming_tests {
         });
         assert_eq!(playing.dst_sample_rate, output_rate);
         assert_encrypted(&sender, &receiver);
+        sender.stop().unwrap();
+        receiver.stop().unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "diagnostic: plays an audible 440 Hz tone on the default output for 15 s"]
+    fn wasapi_loopback_tone_soak_reports_underruns() {
+        let receiver = Engine::new(1);
+        let sender = Engine::new(2);
+        let address = receiver
+            .start_audio_receiver(ReceiverConfig {
+                port: 0,
+                target_buffer_ms: 24.0,
+                try_exclusive: false,
+                output_device_id: None,
+                headless_sink_rate: None,
+                adaptive_jitter: true,
+                allow_unencrypted: false,
+                enable_mdns: false,
+                usb_reverse: false,
+                pair_confirm_timeout: PAIR_CONFIRM_TIMEOUT,
+                pair_reject_cooldown: PAIR_REJECT_COOLDOWN,
+            })
+            .unwrap();
+        start_and_confirm(
+            &receiver,
+            &sender,
+            test_tone(address, None, RedundancyMode::Off),
+        )
+        .unwrap();
+        for second in 0..15 {
+            thread::sleep(Duration::from_secs(1));
+            let s = receiver.snapshot();
+            eprintln!(
+                "t={second:>2}s pkts={} underruns={} max_gap={:.1}ms jitter p99={:.2}ms max={:.2}ms buffer={:.1}ms",
+                s.packets_received,
+                s.underruns,
+                s.max_gap_ms,
+                s.jitter_p99_ms,
+                s.jitter_max_ms,
+                s.buffer_level_ms
+            );
+        }
         sender.stop().unwrap();
         receiver.stop().unwrap();
     }

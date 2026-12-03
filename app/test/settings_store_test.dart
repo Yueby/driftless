@@ -1,3 +1,4 @@
+import 'package:driftless/src/rust/api.dart';
 import 'package:driftless/src/settings_store.dart';
 import 'package:driftless/src/ui/appearance_state.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +10,10 @@ void main() {
     addTearDown(store.dispose);
 
     expect(store.deviceNameController.text, isEmpty);
-    expect(store.autoConnectTrusted, isFalse);
+    expect(store.defaultRole, isEmpty);
+    expect(store.autoEnterRole, isFalse);
+    expect(store.effectiveRole(false), 'send');
+    expect(store.effectiveRole(true), 'receive');
     expect(store.autoReconnect, isTrue);
     expect(store.closeToTray, isTrue);
     expect(store.launchAtStartup, isFalse);
@@ -29,8 +33,8 @@ void main() {
   test('toFfi and applySaved round-trip every field', () {
     final source = SettingsStore()
       ..deviceNameController.text = '  Desk  '
-      ..autoConnectTrusted = true
-      ..autoStartReceiverOnLaunch = true
+      ..defaultRole = 'receive'
+      ..autoEnterRole = true
       ..autoReconnect = false
       ..muteLocalOnStream = true
       ..closeToTray = false
@@ -61,8 +65,9 @@ void main() {
     final target = SettingsStore()..applySaved(ffi);
     addTearDown(target.dispose);
     expect(target.deviceNameController.text, 'Desk');
-    expect(target.autoConnectTrusted, isTrue);
-    expect(target.autoStartReceiverOnLaunch, isTrue);
+    expect(target.defaultRole, 'receive');
+    expect(target.autoEnterRole, isTrue);
+    expect(target.effectiveRole(false), 'receive');
     expect(target.autoReconnect, isFalse);
     expect(target.muteLocalOnStream, isTrue);
     expect(target.closeToTray, isFalse);
@@ -103,5 +108,84 @@ void main() {
     expect(target.captureMode, 'process_loopback');
     expect(target.sampleFormat, 'f32');
     expect(target.redundancyMode, 'auto');
+  });
+
+  test('resolveRole and canAutoEnter enforce platform defaults and Android send consent', () {
+    expect(SettingsStore.resolveRole('', isAndroid: false), 'send');
+    expect(SettingsStore.resolveRole('', isAndroid: true), 'receive');
+    expect(SettingsStore.resolveRole('receive', isAndroid: false), 'receive');
+    expect(SettingsStore.resolveRole('send', isAndroid: true), 'send');
+    expect(SettingsStore.resolveRole('unknown', isAndroid: false), 'send');
+
+    expect(
+      SettingsStore.canAutoEnter(isAndroid: false, defaultRole: ''),
+      isTrue,
+    );
+    expect(
+      SettingsStore.canAutoEnter(isAndroid: false, defaultRole: 'send'),
+      isTrue,
+    );
+    expect(
+      SettingsStore.canAutoEnter(isAndroid: false, defaultRole: 'receive'),
+      isTrue,
+    );
+    expect(
+      SettingsStore.canAutoEnter(isAndroid: true, defaultRole: ''),
+      isTrue,
+    );
+    expect(
+      SettingsStore.canAutoEnter(isAndroid: true, defaultRole: 'receive'),
+      isTrue,
+    );
+    expect(
+      SettingsStore.canAutoEnter(isAndroid: true, defaultRole: 'send'),
+      isFalse,
+    );
+  });
+
+  test('validateReceiverPort and persistence reject reserved USB port 19482', () {
+    expect(
+      SettingsStore.validateReceiverPort('19482'),
+      '19482 被 USB 通道保留，请换一个端口',
+    );
+    expect(SettingsStore.validateReceiverPort('19480'), isNull);
+    expect(SettingsStore.validateReceiverPort('0'), isNotNull);
+    expect(SettingsStore.validateReceiverPort('70000'), isNotNull);
+
+    final store = SettingsStore()..receiverPort.text = '19482';
+    addTearDown(store.dispose);
+    final ffi = store.toFfi(const AppearanceSettings());
+    expect(ffi.receiverPort, SettingsStore.defaultReceiverPort);
+
+    final loaded = SettingsStore();
+    addTearDown(loaded.dispose);
+    loaded.applySaved(
+      FfiAppSettings(
+        deviceName: ffi.deviceName,
+        defaultRole: ffi.defaultRole,
+        autoEnterRole: ffi.autoEnterRole,
+        autoReconnect: ffi.autoReconnect,
+        muteLocalOnStream: ffi.muteLocalOnStream,
+        closeToTray: ffi.closeToTray,
+        launchAtStartup: ffi.launchAtStartup,
+        pauseOnNoisy: ffi.pauseOnNoisy,
+        preferredPeerPubkey: ffi.preferredPeerPubkey,
+        multiDevicePolicy: ffi.multiDevicePolicy,
+        receiverPort: 19482,
+        targetBufferMs: ffi.targetBufferMs,
+        adaptiveJitter: ffi.adaptiveJitter,
+        tryExclusive: ffi.tryExclusive,
+        captureMode: ffi.captureMode,
+        selectedDeviceId: ffi.selectedDeviceId,
+        sampleFormat: ffi.sampleFormat,
+        redundancyMode: ffi.redundancyMode,
+        themeMode: ffi.themeMode,
+        useSystemAccent: ffi.useSystemAccent,
+        seedColorArgb: ffi.seedColorArgb,
+        colorStyle: ffi.colorStyle,
+        liquidGlassQuality: ffi.liquidGlassQuality,
+      ),
+    );
+    expect(loaded.receiverPort.text, '19480');
   });
 }

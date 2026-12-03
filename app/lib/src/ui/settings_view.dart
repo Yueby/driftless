@@ -4,9 +4,16 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../rust/api.dart';
+import '../settings_store.dart';
 import 'format.dart';
 import 'glyphs.dart';
 import 'widgets.dart';
+
+const _settingsDefaultRoleSegments = <(String, String)>[
+  ('', '跟随设备'),
+  ('send', '发送'),
+  ('receive', '接收'),
+];
 
 const _settingsMultiDeviceSegments = <(String, String)>[
   ('reject_busy', '拒绝新连接'),
@@ -47,8 +54,8 @@ class SettingsView extends StatelessWidget {
     required this.busy,
     required this.isReceiverRunning,
     required this.isSenderRunning,
-    required this.autoConnectTrusted,
-    required this.autoStartReceiverOnLaunch,
+    this.defaultRole = '',
+    required this.autoEnterRole,
     required this.autoReconnect,
     required this.muteLocalOnStream,
     required this.closeToTray,
@@ -70,8 +77,8 @@ class SettingsView extends StatelessWidget {
     required this.selectedDeviceId,
     required this.loadingEndpoints,
     required this.appearanceSummary,
-    required this.onAutoConnectTrustedChanged,
-    required this.onAutoStartReceiverOnLaunchChanged,
+    this.onDefaultRoleChanged,
+    required this.onAutoEnterRoleChanged,
     required this.onAutoReconnectChanged,
     required this.onMuteLocalOnStreamChanged,
     required this.onCloseToTrayChanged,
@@ -105,8 +112,8 @@ class SettingsView extends StatelessWidget {
   final bool isSenderRunning;
 
   // Automation & multi-device settings
-  final bool autoConnectTrusted;
-  final bool autoStartReceiverOnLaunch;
+  final String defaultRole;
+  final bool autoEnterRole;
   final bool autoReconnect;
   final bool muteLocalOnStream;
   final bool closeToTray;
@@ -134,8 +141,8 @@ class SettingsView extends StatelessWidget {
   final String appearanceSummary;
 
   // Callbacks
-  final ValueChanged<bool> onAutoConnectTrustedChanged;
-  final ValueChanged<bool> onAutoStartReceiverOnLaunchChanged;
+  final ValueChanged<String>? onDefaultRoleChanged;
+  final ValueChanged<bool> onAutoEnterRoleChanged;
   final ValueChanged<bool> onAutoReconnectChanged;
   final ValueChanged<bool> onMuteLocalOnStreamChanged;
   final ValueChanged<bool> onCloseToTrayChanged;
@@ -188,14 +195,27 @@ class SettingsView extends StatelessWidget {
   }
 
   Widget _buildAutomationCard(BuildContext context) {
+    final normalizedRole = SettingsStore.normalizeDefaultRole(defaultRole);
+    final resolvedRole = SettingsStore.resolveRole(
+      normalizedRole,
+      isAndroid: isAndroid,
+    );
+    final canAutoEnter = SettingsStore.canAutoEnter(
+      isAndroid: isAndroid,
+      defaultRole: normalizedRole,
+    );
+    final autoEnterSubtitle = !canAutoEnter
+        ? 'Android 发送每次需要系统授权，不会自动开始'
+        : (resolvedRole == 'receive' ? '启动后自动开始接收' : '启动后自动连接已信任设备');
+
     return SectionCard(
       info: const Info(label: '连接与自动化', glyph: DriftlessGlyphs.link),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Shared by both roles, same order: start with the device, start the
-          // role's work on its own, then recover from drops.
+          // Shared by both platforms: start with the OS, choose the launch
+          // role, optionally enter it automatically, then recover from drops.
           ListRow(
             title: const Text('开机自动启动'),
             trailing: Switch(
@@ -205,24 +225,26 @@ class SettingsView extends StatelessWidget {
             ),
           ),
           const CardRowDivider(),
-          if (isAndroid)
-            ListRow(
-              title: const Text('启动时自动开启接收'),
-              trailing: Switch(
-                semanticLabel: '启动时自动开启接收',
-                value: autoStartReceiverOnLaunch,
-                onChanged: onAutoStartReceiverOnLaunchChanged,
-              ),
-            )
-          else ...[
-            ListRow(
-              title: const Text('自动连接已信任设备'),
-              trailing: Switch(
-                semanticLabel: '自动连接已信任设备',
-                value: autoConnectTrusted,
-                onChanged: onAutoConnectTrustedChanged,
-              ),
+          SettingControlRow(
+            label: Text('默认角色', style: context.listTitleStyle),
+            controlWidth: 360,
+            control: DriftlessSegmentedControl<String>(
+              segments: _settingsDefaultRoleSegments,
+              value: normalizedRole,
+              onChanged: onDefaultRoleChanged ?? (_) {},
             ),
+          ),
+          const CardRowDivider(),
+          ListRow(
+            title: const Text('启动时自动进入'),
+            subtitle: Text(autoEnterSubtitle),
+            trailing: Switch(
+              semanticLabel: '启动时自动进入',
+              value: canAutoEnter && autoEnterRole,
+              onChanged: canAutoEnter ? onAutoEnterRoleChanged : null,
+            ),
+          ),
+          if (!isAndroid) ...[
             const CardRowDivider(),
             ListRow(
               title: const Text('断线自动重连'),

@@ -537,6 +537,7 @@ name = "driftless-ffi"
 version = "0.1.0"
 dependencies = [
  "driftless-engine",
+ "driftless-platform-win",
  "flutter_rust_bridge",
  "jni",
  "ndk-context",
@@ -559,6 +560,7 @@ dependencies = [
 name = "driftless-platform-win"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "driftless-core",
  "rtrb",
  "serde",

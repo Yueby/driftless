@@ -54,6 +54,9 @@ mod autostart;
 pub use autostart::{is_launch_at_startup_enabled, set_launch_at_startup};
 
 #[cfg(target_os = "windows")]
+pub mod firewall;
+
+#[cfg(target_os = "windows")]
 mod mute;
 #[cfg(target_os = "windows")]
 pub use mute::LocalSpeakerMuteGuard;

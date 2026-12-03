@@ -11,10 +11,24 @@ import 'ui/appearance_state.dart';
 /// [AppearanceSettings] and is only merged in when saving.
 class SettingsStore {
   static const int defaultReceiverPort = 19480;
+  static const int reservedUsbReversePort = 19482;
+  static const String reservedUsbReversePortMessage =
+      '19482 被 USB 通道保留，请换一个端口';
+
+  static String? validateReceiverPort(String raw) {
+    final port = int.tryParse(raw.trim());
+    if (port == null || port < 1 || port > 65535) {
+      return '请输入 1–65535 之间的有效端口。';
+    }
+    if (port == reservedUsbReversePort) {
+      return reservedUsbReversePortMessage;
+    }
+    return null;
+  }
 
   final deviceNameController = TextEditingController();
-  bool autoConnectTrusted = false;
-  bool autoStartReceiverOnLaunch = false;
+  String defaultRole = '';
+  bool autoEnterRole = false;
   bool autoReconnect = true;
   bool muteLocalOnStream = false;
   bool closeToTray = true;
@@ -37,6 +51,29 @@ class SettingsStore {
   String redundancyMode = 'auto';
   String? selectedDeviceId;
 
+  static String normalizeDefaultRole(String raw) => switch (raw) {
+    'send' || 'receive' => raw,
+    _ => '',
+  };
+
+  static String resolveRole(String defaultRole, {required bool isAndroid}) {
+    final normalized = normalizeDefaultRole(defaultRole);
+    return normalized.isEmpty ? (isAndroid ? 'receive' : 'send') : normalized;
+  }
+
+  /// Android sending requires interactive system screen-capture consent each
+  /// time, so it can never auto-start on launch.
+  static bool canAutoEnter({
+    required bool isAndroid,
+    required String defaultRole,
+  }) => !(isAndroid && resolveRole(defaultRole, isAndroid: true) == 'send');
+
+  String effectiveRole(bool isAndroid) =>
+      resolveRole(defaultRole, isAndroid: isAndroid);
+
+  bool canAutoEnterRole(bool isAndroid) =>
+      canAutoEnter(isAndroid: isAndroid, defaultRole: defaultRole);
+
   /// Loads saved settings from the engine. Failures keep the defaults. On
   /// desktop the launch-at-startup flag is read from the OS registration.
   void hydrate({required bool isAndroid}) {
@@ -53,8 +90,11 @@ class SettingsStore {
   /// Applies [saved] onto the current fields, validating each value.
   void applySaved(FfiAppSettings saved) {
     deviceNameController.text = saved.deviceName;
-    autoConnectTrusted = saved.autoConnectTrusted;
-    autoStartReceiverOnLaunch = saved.autoStartReceiverOnLaunch;
+    defaultRole = switch (saved.defaultRole) {
+      'send' || 'receive' => saved.defaultRole,
+      _ => '',
+    };
+    autoEnterRole = saved.autoEnterRole;
     autoReconnect = saved.autoReconnect;
     muteLocalOnStream = saved.muteLocalOnStream;
     closeToTray = saved.closeToTray;
@@ -68,7 +108,9 @@ class SettingsStore {
     multiDevicePolicy = saved.multiDevicePolicy.isNotEmpty
         ? saved.multiDevicePolicy
         : 'reject_busy';
-    if (saved.receiverPort >= 1 && saved.receiverPort <= 65535) {
+    if (saved.receiverPort >= 1 &&
+        saved.receiverPort <= 65535 &&
+        saved.receiverPort != reservedUsbReversePort) {
       receiverPort.text = saved.receiverPort.toString();
     }
     if (saved.targetBufferMs > 0) {
@@ -91,13 +133,17 @@ class SettingsStore {
   /// Builds the FFI settings record from the current fields and [appearance].
   FfiAppSettings toFfi(AppearanceSettings appearance) {
     final parsedPort = int.tryParse(receiverPort.text.trim());
-    final port = (parsedPort != null && parsedPort >= 1 && parsedPort <= 65535)
+    final port =
+        (parsedPort != null &&
+            parsedPort >= 1 &&
+            parsedPort <= 65535 &&
+            parsedPort != reservedUsbReversePort)
         ? parsedPort
         : defaultReceiverPort;
     return FfiAppSettings(
       deviceName: deviceNameController.text.trim(),
-      autoConnectTrusted: autoConnectTrusted,
-      autoStartReceiverOnLaunch: autoStartReceiverOnLaunch,
+      defaultRole: defaultRole,
+      autoEnterRole: autoEnterRole,
       autoReconnect: autoReconnect,
       muteLocalOnStream: muteLocalOnStream,
       closeToTray: closeToTray,

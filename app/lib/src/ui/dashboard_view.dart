@@ -8,6 +8,7 @@ import '../rust/api.dart';
 import 'device_merge.dart';
 import 'format.dart';
 import 'glyphs.dart';
+import 'transport_mode_switch.dart';
 import 'widgets.dart';
 
 /// Adaptive Dashboard shared by Windows sender and Android receiver:
@@ -1428,14 +1429,31 @@ class _DeviceRow extends StatelessWidget {
       );
     }
 
+    final usbActive = entry.activeMode == DeviceTransportMode.usb;
+    final lanActive = entry.activeMode == DeviceTransportMode.lan;
+    final usbSemantics = usbActive
+        ? '当前正在使用有线 USB 模式'
+        : isUsbReady
+        ? '切换至有线 USB 模式'
+        : (isUsbUnauthorized ? '有线 USB 未授权' : '有线 USB 不可用');
+    final lanSemantics = lanActive
+        ? '当前正在使用无线模式'
+        : lan != null
+        ? (lan.trusted ? '切换至无线模式' : '配对并连接无线模式')
+        : '无线模式不可用';
+
     final modeSwitch = entry.hasBoth
-        ? _TransportModeSwitch(
-            entry: entry,
+        ? TransportModeSwitch(
+            usbAvailable: isUsbReady,
+            lanAvailable: lan != null,
+            active: entry.activeMode,
+            enabled: !busy,
             isReconnecting: isReconnecting,
-            busy: busy,
             onTintedSurface: highlighted,
-            onSelectUsb: onConnectUsb,
-            onSelectLan: onConnectLan,
+            usbSemanticLabel: usbSemantics,
+            lanSemanticLabel: lanSemantics,
+            onUsb: onConnectUsb,
+            onLan: onConnectLan,
           )
         : DriftlessChip(
             label: entry.hasUsb ? '有线' : '无线',
@@ -1568,185 +1586,6 @@ class _DeviceRow extends StatelessWidget {
             ],
           );
         },
-      ),
-    );
-  }
-}
-
-class _TransportModeSwitch extends StatelessWidget {
-  const _TransportModeSwitch({
-    required this.entry,
-    required this.isReconnecting,
-    required this.busy,
-    required this.onTintedSurface,
-    required this.onSelectUsb,
-    required this.onSelectLan,
-  });
-
-  final MergedDevice entry;
-  final bool isReconnecting;
-  final bool busy;
-  final bool onTintedSurface;
-  final VoidCallback? onSelectUsb;
-  final VoidCallback? onSelectLan;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = context.colorScheme;
-    final usb = entry.usb;
-    final lan = entry.lan;
-    final usbActive = entry.activeMode == DeviceTransportMode.usb;
-    final lanActive = entry.activeMode == DeviceTransportMode.lan;
-    final usbAvailable = entry.isUsbReady;
-    final lanAvailable = lan != null;
-
-    final trackColor = onTintedSurface
-        ? cs.surface.withValues(
-            alpha: cs.brightness == Brightness.dark ? 0.40 : 0.72,
-          )
-        : SurfaceLevel.inset.colorOf(cs);
-
-    final usbSemantics = usbActive
-        ? '当前正在使用有线 USB 模式'
-        : usbAvailable
-        ? '切换至有线 USB 模式'
-        : (usb != null && usb.state == 'unauthorized'
-              ? '有线 USB 未授权'
-              : '有线 USB 不可用');
-
-    final lanSemantics = lanActive
-        ? '当前正在使用无线模式'
-        : lanAvailable
-        ? (lan.trusted ? '切换至无线模式' : '配对并连接无线模式')
-        : '无线模式不可用';
-
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: trackColor,
-        shape: AppShape.full.copyWith(
-          side: BorderSide(
-            color: cs.outlineVariant.withValues(alpha: 0.45),
-            width: 0.6,
-          ),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.xs - 1),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 2,
-          children: [
-            _ModeSegment(
-              glyph: DriftlessGlyphs.usb,
-              label: '有线',
-              semanticLabel: usbSemantics,
-              active: usbActive,
-              available: usbAvailable,
-              isReconnecting: isReconnecting,
-              onPressed: (busy || usbActive || !usbAvailable)
-                  ? null
-                  : onSelectUsb,
-            ),
-            _ModeSegment(
-              glyph: DriftlessGlyphs.network,
-              label: '无线',
-              semanticLabel: lanSemantics,
-              active: lanActive,
-              available: lanAvailable,
-              isReconnecting: isReconnecting,
-              onPressed: (busy || lanActive || !lanAvailable)
-                  ? null
-                  : onSelectLan,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ModeSegment extends StatelessWidget {
-  const _ModeSegment({
-    required this.glyph,
-    required this.label,
-    required this.semanticLabel,
-    required this.active,
-    required this.available,
-    required this.isReconnecting,
-    required this.onPressed,
-  });
-
-  final Glyph glyph;
-  final String label;
-  final String semanticLabel;
-  final bool active;
-  final bool available;
-  final bool isReconnecting;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = context.colorScheme;
-    final fill = active
-        ? (isReconnecting ? cs.warningContainer : cs.primary)
-        : Colors.transparent;
-    final fg = active
-        ? (isReconnecting ? cs.onWarningContainer : cs.onPrimary)
-        : (available ? cs.onSurface : cs.outline);
-
-    final content = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 36),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: AppSpacing.xs,
-        children: [
-          GlyphIcon(glyph, size: 13, color: fg),
-          Text(
-            label,
-            maxLines: 1,
-            style: AppTextStyle.caption1
-                .of(context, emphasized: active || available)
-                .copyWith(color: fg),
-          ),
-        ],
-      ),
-    );
-    const pad = EdgeInsets.symmetric(horizontal: AppSpacing.md - 2);
-
-    if (onPressed case final tap?) {
-      return Semantics(
-        button: true,
-        enabled: true,
-        selected: active,
-        label: semanticLabel,
-        excludeSemantics: true,
-        onTap: tap,
-        child: ElasticPress(
-          maxGrowth: 2,
-          child: PressSurface(
-            fill: fill,
-            shape: AppShape.full,
-            onPressed: tap,
-            padding: pad,
-            child: content,
-          ),
-        ),
-      );
-    }
-
-    return Semantics(
-      button: true,
-      enabled: false,
-      selected: active,
-      label: semanticLabel,
-      excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () {},
-        child: DecoratedBox(
-          decoration: ShapeDecoration(color: fill, shape: AppShape.full),
-          child: Padding(padding: pad, child: content),
-        ),
       ),
     );
   }
