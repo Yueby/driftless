@@ -1,7 +1,7 @@
 # Driftless Architecture Specification (v1 Baseline)
 
 ## 1. Vision & Positioning
-**Driftless** streams low-latency PCM audio from Windows to Android for personal use over **LAN Wi-Fi** or **USB (ADB)**.
+**Driftless** shares low-latency PCM audio between Windows and Android for personal use over **LAN Wi-Fi** or **USB (ADB)**. Either side can send or receive: Windows defaults to sending (system capture) and Android defaults to receiving (AAudio), and each can switch roles at runtime without any protocol change (see §5, Roles & Mutual Sharing).
 
 - PCM defaults to `f32`, with optional packed `s24` and dithered `s16`.
 - The configured receiver buffer target defaults to **24 ms**. USB uses the same configured target. The UI estimates end-to-end latency from half the control RTT, buffered audio, ASRC delay, and output latency.
@@ -92,6 +92,25 @@ The Windows app shows a matched receiver as one device with USB and Wi-Fi modes.
 It matches the addresses reported by `adb shell ip -o -4 addr show` against LAN discovery.
 USB forwards an ephemeral PC port to the receiver's TCP port (equivalent to `adb forward tcp:0 tcp:19480` at the default port).
 
+### Roles & Mutual Sharing
+
+The protocol is unchanged: the **sender dials** (TCP control + Noise XX, then UDP or framed-TCP media) and the **receiver listens**. Role is a UI and engine-command choice, not an OS property.
+
+- Both apps show one role-driven dashboard, one settings page, and the same copy; only responsive density, touch size, and genuine OS capabilities differ.
+- Defaults come from `default_role` (`""` follows the device: Windows sends, Android receives). `auto_enter_role` starts the receiver, or auto-connects a trusted sender target, on launch. Android sending always needs a fresh MediaProjection consent, so it never starts automatically.
+- Switching role while running stops the current session first, then switches. Receive auto-starts the listener; send waits for a target. The switch is blocked only while a start/stop is in flight or the UDP probe owns the engine.
+- Android sends the tablet's own playback (`android_playback`) captured through MediaProjection.
+- Receiving Windows exposes the listener through `adb reverse tcp:19482 tcp:<receiver port>`. The Android sender dials the loopback port `19482` with the PC's pinned public key. The PC dashboard shows the cabled device as "USB ready".
+- A trusted peer that is offline but has the same name as a cabled USB device is not listed twice.
+
+### Waiting for a receiver
+
+If a sender connect fails only because nothing listens yet (`control connection closed` from an adb forward without a listener, or a refused connection), the Windows sender keeps the target, shows "等待对方开启", and retries quietly every 3 seconds for up to 2 minutes. Leaving the send role, starting a receiver, or connecting elsewhere cancels the wait.
+
+### Windows firewall check
+
+When Windows receives, the app queries `INetFwPolicy2` for an inbound allow rule for the receiver port and shows the verdict in Diagnostics. A rule can be added or removed through an elevated `ShellExecuteExW runas` call. Windows' own "Query User" rules also count as allowed, so removing Driftless' rule may leave the verdict at "allowed".
+
 ### Settings Persistence
 
 The engine saves app preferences such as receiver port, buffer target, and capture mode to `settings.json` in the app's data directory.
@@ -111,5 +130,5 @@ Missing settings use defaults.
 
 ## 7. Project Status
 
-- **Done** — Confirm-based pairing, mDNS and UDP discovery, USB streaming, adaptive jitter buffering (windowed p99), interleaved UDP redundancy, packet loss concealment, Bluetooth route warning, Windows tray, autostart, and best-effort qWAVE QoS.
+- **Done** — Mutual sharing with runtime role switching, Android-to-Windows sending (LAN and USB reverse), Windows firewall check, confirm-based pairing, mDNS and UDP discovery, USB streaming, adaptive jitter buffering (windowed p99), interleaved UDP redundancy, packet loss concealment, Bluetooth route warning, Windows tray, autostart, and best-effort qWAVE QoS.
 - **Not planned** — Other platforms, PC-to-PC streaming, Opus, public internet, NAT traversal, application-level retransmission, or FEC.

@@ -378,7 +378,7 @@ class SettingsView extends StatelessWidget {
           const CardRowDivider(),
           SettingControlRow(
             label: Text('接收端被占用时', style: context.listTitleStyle),
-            description: '已有设备正在连接本机时的处理方式；信任设备接管会让已信任设备抢占当前连接',
+            description: '已有设备在连接时：拒绝新连接，或让已信任设备接管',
             controlWidth: 360,
             control: DriftlessSegmentedControl<String>(
               segments: _settingsMultiDeviceSegments,

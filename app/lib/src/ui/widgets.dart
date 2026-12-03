@@ -220,12 +220,7 @@ class SettingControlRow extends StatelessWidget {
             spacing: 2,
             children: [
               this.label,
-              Text(
-                description!,
-                style: AppTextStyle.footnote
-                    .of(context)
-                    .copyWith(color: context.colorScheme.onSurfaceVariant),
-              ),
+              Text(description!, style: context.listSubtitleStyle),
             ],
           );
     return Padding(

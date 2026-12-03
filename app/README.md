@@ -1,6 +1,6 @@
 # Driftless
 
-通过局域网 Wi-Fi 或 USB 将 Windows 音频低延迟推流到 Android。
+通过局域网 Wi-Fi 或 USB 在 Windows 和 Android 之间低延迟互相分享声音（两端都可发送或接收）。
 
 Build the debug native libraries from the repository root before building the app.
 
