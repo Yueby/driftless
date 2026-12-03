@@ -48,10 +48,12 @@ class LatencyBreakdownCard extends StatefulWidget {
     super.key,
     required this.snapshot,
     required this.onExportLatencyTrace,
+    this.activeRole,
   });
 
   final FfiEngineSnapshot snapshot;
   final Future<String> Function() onExportLatencyTrace;
+  final String? activeRole;
 
   @override
   State<LatencyBreakdownCard> createState() => _LatencyBreakdownCardState();
@@ -67,7 +69,7 @@ class _LatencyBreakdownCardState extends State<LatencyBreakdownCard> {
       widget.snapshot.state == 'Sending';
 
   bool get _isReceiverMode =>
-      widget.snapshot.platform.toLowerCase() == 'android' ||
+      widget.activeRole == 'receive' ||
       widget.snapshot.role.toLowerCase() == 'receiver' ||
       widget.snapshot.state == 'ReceivingStreaming' ||
       widget.snapshot.state == 'ReceivingWaiting';

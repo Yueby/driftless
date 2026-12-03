@@ -188,6 +188,7 @@ class SettingControlRow extends StatelessWidget {
     super.key,
     required this.label,
     required this.control,
+    this.description,
     this.controlWidth = 360.0,
     this.minLabelWidth = 200.0,
     this.padding = const EdgeInsets.fromLTRB(
@@ -200,6 +201,10 @@ class SettingControlRow extends StatelessWidget {
 
   final Widget label;
   final Widget control;
+
+  /// Optional plain-language explanation shown under [label] (same style as
+  /// [ListRow] subtitles) so segmented-control rows read like switch rows.
+  final String? description;
   final double controlWidth;
   final double minLabelWidth;
   final EdgeInsetsGeometry padding;
@@ -207,6 +212,22 @@ class SettingControlRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isMobile = ViewScope.isMobileOf(context);
+    final label = description == null
+        ? this.label
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 2,
+            children: [
+              this.label,
+              Text(
+                description!,
+                style: AppTextStyle.footnote
+                    .of(context)
+                    .copyWith(color: context.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          );
     return Padding(
       padding: padding,
       child: LayoutBuilder(

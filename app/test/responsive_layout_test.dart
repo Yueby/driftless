@@ -8,7 +8,6 @@ import 'package:driftless/src/ui/diagnostics_view.dart';
 import 'package:driftless/src/ui/firewall_card.dart';
 import 'package:driftless/src/ui/glyphs.dart';
 import 'package:driftless/src/ui/l10n.dart';
-import 'package:driftless/src/ui/reverse_transfer_card.dart';
 import 'package:driftless/src/ui/role_switch_bar.dart';
 import 'package:driftless/src/ui/settings_view.dart';
 import 'package:driftless/src/ui/widgets.dart';
@@ -96,7 +95,7 @@ class _IdleUpdateService extends UpdateService {
 const _backButtonKey = ValueKey('test_app_bar_back');
 const _refreshButtonKey = ValueKey('test_app_bar_refresh');
 const _backButtonTooltip = '返回设置';
-const _refreshButtonTooltip = '刷新网络与设备';
+const _refreshButtonTooltip = '刷新网络与附近设备';
 
 Rect _appBarTitleRect(WidgetTester tester, String title) => tester.getRect(
   find.descendant(of: find.byType(AppBar), matching: find.text(title)),
@@ -271,6 +270,7 @@ DashboardView _buildDashboard(TextEditingController portCtrl) {
     ),
   ];
   return DashboardView(
+    role: 'send',
     isAndroid: false,
     snapshot: _snapshot(),
     localIps: const ['192.168.31.10'],
@@ -314,8 +314,9 @@ DashboardView _buildDashboard(TextEditingController portCtrl) {
 
 SettingsView _buildSettings(
   TextEditingController nameCtrl,
-  TextEditingController portCtrl,
-) {
+  TextEditingController portCtrl, {
+  bool isAndroid = false,
+}) {
   final peer = FfiTrustedPeer(
     pubkeyB64: 'pk-pad',
     fingerprint: '1122-3344',
@@ -324,8 +325,11 @@ SettingsView _buildSettings(
     lastSeenEpochSecs: BigInt.zero,
   );
   return SettingsView(
-    isAndroid: false,
-    snapshot: _snapshot(state: 'Idle'),
+    isAndroid: isAndroid,
+    snapshot: _snapshot(
+      state: 'Idle',
+      platform: isAndroid ? 'android' : 'windows',
+    ),
     localIps: const ['192.168.31.10'],
     busy: false,
     isReceiverRunning: false,
@@ -346,7 +350,7 @@ SettingsView _buildSettings(
     targetBufferMs: 24,
     adaptiveJitterEnabled: true,
     receiverTryExclusive: false,
-    captureMode: 'process_loopback',
+    captureMode: isAndroid ? 'android_playback' : 'process_loopback',
     sampleFormat: 'f32',
     redundancyMode: 'auto',
     endpoints: const [],
@@ -422,7 +426,7 @@ void main() {
       await pumpAt(const Size(390, 844));
       final hero390 = tester.getRect(find.byType(HeroStatusBackdrop));
       final spark390 = tester.getRect(find.byType(SparklineCard).first);
-      final devices390 = cardRectForTitle('设备');
+      final devices390 = cardRectForTitle('附近设备');
       final telemetry390 = cardRectForTitle('链路遥测');
       expect(spark390.top, greaterThanOrEqualTo(hero390.bottom));
       expect(telemetry390.top, greaterThanOrEqualTo(devices390.bottom));
@@ -432,14 +436,14 @@ void main() {
       await pumpAt(const Size(900, 760));
       expect(
         cardRectForTitle('链路遥测').top,
-        greaterThanOrEqualTo(cardRectForTitle('设备').bottom),
+        greaterThanOrEqualTo(cardRectForTitle('附近设备').bottom),
       );
 
       // 1280: top row in 1 row, lower section still stacked (preserves 1100-1300 look)
       await pumpAt(const Size(1280, 800));
       final hero1280 = tester.getRect(find.byType(HeroStatusBackdrop));
       final spark1280 = tester.getRect(find.byType(SparklineCard).last);
-      final devices1280 = cardRectForTitle('设备');
+      final devices1280 = cardRectForTitle('附近设备');
       final telemetry1280 = cardRectForTitle('链路遥测');
       expect(hero1280.top, closeTo(84.0, 0.5));
       expect(spark1280.top, closeTo(hero1280.top, 0.5));
@@ -452,7 +456,7 @@ void main() {
       final title1920 = _appBarTitleRect(tester, '仪表盘');
       final hero1920 = tester.getRect(find.byType(HeroStatusBackdrop));
       final spark1920 = tester.getRect(find.byType(SparklineCard).last);
-      final devices1920 = cardRectForTitle('设备');
+      final devices1920 = cardRectForTitle('附近设备');
       final telemetry1920 = cardRectForTitle('链路遥测');
       expect(title1920.left, closeTo(scaffold1920.left + AppSpacing.xl, 0.5));
       expect(title1920.left, closeTo(hero1920.left, 0.5));
@@ -478,7 +482,7 @@ void main() {
       final title3840 = _appBarTitleRect(tester, '仪表盘');
       final hero3840 = tester.getRect(find.byType(HeroStatusBackdrop));
       final spark3840 = tester.getRect(find.byType(SparklineCard).last);
-      final devices3840 = cardRectForTitle('设备');
+      final devices3840 = cardRectForTitle('附近设备');
       final telemetry3840 = cardRectForTitle('链路遥测');
       expect(title3840.left, closeTo(scaffold3840.left + AppSpacing.xl, 0.5));
       expect(title3840.left, closeTo(hero3840.left, 0.5));
@@ -539,12 +543,12 @@ void main() {
       }
 
       List<Rect> allCardRects() => [
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 7; i++)
           tester.getRect(find.byType(SectionCard).at(i)),
       ];
 
       void expectSingleColumn(List<Rect> rects) {
-        expect(rects, hasLength(6));
+        expect(rects, hasLength(7));
         for (var i = 1; i < rects.length; i++) {
           expect(rects[i].left, closeTo(rects[0].left, 0.5));
           expect(rects[i].right, closeTo(rects[0].right, 0.5));
@@ -601,13 +605,14 @@ void main() {
         expect(titleRect.left, closeTo(rects.first.left, 0.5));
         expect(refreshRect.right, closeTo(rects.first.right, 0.5));
 
-        // Inline desktop rows: label on left, bounded control on right.
+        // Inline desktop rows: label (plus its description) on the left,
+        // bounded control vertically centered against that block on the right.
         final captureLabel = tester.getRect(find.text('采集音源'));
         final captureSegment = tester.getRect(find.text('系统内录'));
         expect(captureSegment.left, greaterThan(captureLabel.right));
         expect(
           (captureSegment.center.dy - captureLabel.center.dy).abs(),
-          lessThan(12.0),
+          lessThan(32.0),
         );
       }
     },
@@ -772,7 +777,6 @@ void main() {
           diagCard('音频硬件探测'),
           diagCard('UDP 抖动探针'),
         ];
-        expect(find.byType(ReverseTransferCard), findsNothing);
         expect(find.text('实验功能：反向传输'), findsNothing);
         for (var i = 1; i < cards.length; i++) {
           expect(cards[i].left, closeTo(cards[0].left, 0.5));
@@ -919,6 +923,13 @@ void main() {
             _buildSettings(nameCtrl, portCtrl),
           ),
           (
+            '设置',
+            AdaptivePageScrollView.singleColumnMaxWidth,
+            false,
+            true,
+            _buildSettings(nameCtrl, portCtrl, isAndroid: true),
+          ),
+          (
             '外观与主题',
             AdaptivePageScrollView.singleColumnMaxWidth,
             true,
@@ -989,7 +1000,7 @@ void main() {
   );
 
   testWidgets(
-    'Dashboard role switch and promoted Windows-receive / Android-send panels render cleanly across 390, 900, 1920 at 1.35x text scale',
+    'Dashboard role switch and unified Windows-receive / Android-send layouts render cleanly across 390, 900, 1920 at 1.35x text scale',
     (tester) async {
       final portCtrl = TextEditingController(text: '19480');
       final barNotifier = ValueNotifier<int>(0);
@@ -1044,14 +1055,41 @@ void main() {
                   snapshot: winReceiveSnap,
                   onRoleChanged: (_) {},
                 ),
-                ReverseTransferCard(
+                DashboardView(
+                  role: 'receive',
                   isAndroid: false,
                   snapshot: winReceiveSnap,
                   localIps: const ['192.168.31.10', '10.0.0.8'],
+                  latencyHistory: List<double>.filled(36, 20),
+                  latencyRevision: 1,
+                  levelHistory: List<double>.filled(36, 40),
+                  levelRevision: 1,
                   receiverPortController: portCtrl,
+                  targetBufferMs: 24,
+                  adaptiveJitterEnabled: true,
+                  isReceiverRunning: true,
+                  lastTarget: null,
+                  discoveryOrder: const {},
+                  lastTrustedHosts: const {},
+                  captureMode: 'process_loopback',
+                  redundancyMode: 'auto',
+                  isSenderRunning: false,
+                  discoveredReceivers: const [],
+                  usbDevices: const [],
+                  activeUsbSerial: null,
                   usbDeviceNames: const {'SER-PAD': 'Xiaomi Pad 6 Pro'},
+                  trustedPeers: const [],
+                  preferredPeerPubkey: null,
+                  busy: false,
+                  busyStarting: false,
+                  cancellingPair: false,
+                  onBufferPresetChanged: (_) {},
+                  onAdaptiveJitterChanged: (_) {},
                   onToggleReceiver: () {},
+                  onRevokeTrustedPeer: (_) {},
+                  onSelectDevice: (_, _) {},
                   onRefreshDiscovery: () {},
+                  onToggleSender: () {},
                 ),
               ],
             ),
@@ -1064,30 +1102,33 @@ void main() {
           reason: 'Windows receive overflow at $size with 1.35x textScale',
         );
         expect(find.text('仪表盘 · 接收'), findsOneWidget);
-        expect(find.text('接收运行中 · 请先停止当前连接再切换'), findsOneWidget);
+        expect(find.text('接收附近设备发来的声音并在本机播放'), findsOneWidget);
         expect(find.text('USB 已就绪 · Xiaomi Pad 6 Pro'), findsOneWidget);
+        expect(find.text('缓冲'), findsOneWidget);
+        expect(find.text('已信任设备'), findsOneWidget);
+        expect(find.text('链路遥测'), findsOneWidget);
 
         if (size.width >= 1920) {
-          final settingsCard = tester.getRect(
+          final bufferCard = tester.getRect(
             find
                 .ancestor(
-                  of: find.text('接收设置'),
+                  of: find.text('缓冲'),
                   matching: find.byType(SectionCard),
                 )
                 .first,
           );
-          final telemetryCard = tester.getRect(
+          final trustedCard = tester.getRect(
             find
                 .ancestor(
-                  of: find.text('接收状态'),
+                  of: find.text('已信任设备'),
                   matching: find.byType(SectionCard),
                 )
                 .first,
           );
-          expect(telemetryCard.left, greaterThan(settingsCard.right));
+          expect(trustedCard.left, greaterThan(bufferCard.right));
         }
 
-        // 2) Android send role (idle with USB available -> TransportModeSwitch + offline trusted PC)
+        // 2) Android send role (idle with USB available -> TransportModeSwitch + offline trusted device)
         final androidSendSnap = _snapshot(state: 'Idle', platform: 'android');
         final offlineTrusted = FfiTrustedPeer(
           pubkeyB64: 'pk-offline',
@@ -1115,16 +1156,42 @@ void main() {
                   snapshot: androidSendSnap,
                   onRoleChanged: (_) {},
                 ),
-                ReverseTransferCard(
+                DashboardView(
+                  role: 'send',
                   isAndroid: true,
                   snapshot: androidSendSnap,
                   localIps: const ['192.168.31.168'],
+                  latencyHistory: List<double>.filled(36, 0),
+                  latencyRevision: 0,
+                  levelHistory: List<double>.filled(36, 0),
+                  levelRevision: 0,
+                  receiverPortController: portCtrl,
+                  targetBufferMs: 24,
+                  adaptiveJitterEnabled: true,
+                  isReceiverRunning: false,
+                  lastTarget: null,
+                  discoveryOrder: const {},
+                  lastTrustedHosts: const {},
+                  captureMode: 'android_playback',
+                  redundancyMode: 'auto',
+                  isSenderRunning: false,
                   discoveredReceivers: const [pc],
+                  usbDevices: const [],
+                  activeUsbSerial: null,
+                  usbDeviceNames: const {},
                   trustedPeers: [offlineTrusted],
+                  preferredPeerPubkey: null,
+                  busy: false,
+                  busyStarting: false,
+                  cancellingPair: false,
                   probeUsbReverse: () async => true,
-                  onStartTarget: (_, _) {},
-                  onStopSender: () {},
+                  onBufferPresetChanged: (_) {},
+                  onAdaptiveJitterChanged: (_) {},
+                  onToggleReceiver: () {},
+                  onRevokeTrustedPeer: (_) {},
+                  onSelectDevice: (_, _) {},
                   onRefreshDiscovery: () {},
+                  onToggleSender: () {},
                 ),
               ],
             ),
@@ -1137,15 +1204,16 @@ void main() {
           reason: 'Android send overflow at $size with 1.35x textScale',
         );
         expect(find.text('仪表盘 · 发送'), findsOneWidget);
-        expect(find.text('将此设备的声音发送到附近电脑'), findsOneWidget);
+        expect(find.text('附近设备'), findsOneWidget);
+        expect(find.text('链路遥测'), findsOneWidget);
         expect(find.text('Workstation PC'), findsOneWidget);
         expect(find.text('有线'), findsNWidgets(2));
 
         if (size.width >= 1920) {
-          final sourceCard = tester.getRect(
+          final nearbyCard = tester.getRect(
             find
                 .ancestor(
-                  of: find.text('声源设置'),
+                  of: find.text('附近设备'),
                   matching: find.byType(SectionCard),
                 )
                 .first,
@@ -1153,12 +1221,12 @@ void main() {
           final telemetryCard = tester.getRect(
             find
                 .ancestor(
-                  of: find.text('发送状态'),
+                  of: find.text('链路遥测'),
                   matching: find.byType(SectionCard),
                 )
                 .first,
           );
-          expect(telemetryCard.left, greaterThan(sourceCard.right));
+          expect(telemetryCard.left, greaterThan(nearbyCard.right));
         }
       }
     },
@@ -1247,7 +1315,7 @@ void main() {
         expect(find.text('公用'), findsOneWidget);
         expect(find.text('域'), findsOneWidget);
 
-        // 2) Windows receive panel with waiting firewall hint + 去诊断 button
+        // 2) Windows receive dashboard with waiting firewall hint + 去诊断 button
         final waitingSnap = _snapshot(
           state: 'ReceivingWaiting',
           platform: 'windows',
@@ -1261,16 +1329,44 @@ void main() {
             barNotifier: barNotifier,
             loadingNotifier: loadingNotifier,
             textScale: 1.35,
-            child: ReverseTransferCard(
+            child: DashboardView(
+              role: 'receive',
               isAndroid: false,
               snapshot: waitingSnap,
               localIps: const ['192.168.31.10', '10.0.0.8'],
+              latencyHistory: List<double>.filled(36, 0),
+              latencyRevision: 0,
+              levelHistory: List<double>.filled(36, 0),
+              levelRevision: 0,
               receiverPortController: portCtrl,
+              targetBufferMs: 24,
+              adaptiveJitterEnabled: true,
+              isReceiverRunning: true,
+              lastTarget: null,
+              discoveryOrder: const {},
+              lastTrustedHosts: const {},
+              captureMode: 'process_loopback',
+              redundancyMode: 'auto',
+              isSenderRunning: false,
+              discoveredReceivers: const [],
+              usbDevices: const [],
+              activeUsbSerial: null,
+              usbDeviceNames: const {},
+              trustedPeers: const [],
+              preferredPeerPubkey: null,
+              busy: false,
+              busyStarting: false,
+              cancellingPair: false,
               firewallVerdict: 'no_allow_for_profile',
               firewallHintDelay: Duration.zero,
               onOpenDiagnostics: () {},
+              onBufferPresetChanged: (_) {},
+              onAdaptiveJitterChanged: (_) {},
               onToggleReceiver: () {},
+              onRevokeTrustedPeer: (_) {},
+              onSelectDevice: (_, _) {},
               onRefreshDiscovery: () {},
+              onToggleSender: () {},
             ),
           ),
         );

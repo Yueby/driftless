@@ -369,4 +369,72 @@ void main() {
       expect(parsePeerPort(null), isNull);
     });
   });
+
+  group('Android USB reverse loopback merging', () {
+    final trustedOnline = _lan(
+      'Studio PC',
+      host: '192.168.1.10',
+      pubkeyB64: 'pk-studio',
+      trusted: true,
+    );
+    final untrustedOnline = _lan(
+      'Guest PC',
+      host: '192.168.1.11',
+      pubkeyB64: 'pk-guest',
+      trusted: false,
+    );
+    final offlineTrusted = FfiTrustedPeer(
+      pubkeyB64: 'pk-offline',
+      fingerprint: '1122-3344',
+      name: 'Workstation',
+      pairedAtEpochSecs: BigInt.zero,
+      lastSeenEpochSecs: BigInt.zero,
+    );
+
+    test(
+      'adds USB transport to trusted LAN devices and surfaces offline trusted peers when reverse USB is ready',
+      () {
+        final merged = mergeDevices(
+          usbDevices: const [],
+          discoveredReceivers: [trustedOnline, untrustedOnline],
+          trustedPeers: [offlineTrusted],
+          usbReverseAvailable: true,
+        );
+
+        expect(merged, hasLength(3));
+        expect(merged[0].lan, trustedOnline);
+        expect(merged[0].hasBoth, isTrue);
+        expect(merged[0].isUsbReady, isTrue);
+        final usbTarget = merged[0].targetFor(DeviceTransportMode.usb, const {});
+        expect(usbTarget, isA<UsbLoopback>());
+        expect((usbTarget as UsbLoopback).pubkeyB64, 'pk-studio');
+
+        expect(merged[1].lan, untrustedOnline);
+        expect(merged[1].hasUsb, isFalse);
+        expect(merged[1].hasBoth, isFalse);
+
+        expect(merged[2].lan, isNull);
+        expect(merged[2].hasUsb, isTrue);
+        expect(merged[2].isUsbReady, isTrue);
+        expect(merged[2].displayName(const {}), 'Workstation');
+        expect(merged[2].stableKey, 'pk-offline');
+      },
+    );
+
+    test('marks active USB loopback device by expectedPeerPubkeyB64', () {
+      final merged = mergeDevices(
+        usbDevices: const [],
+        discoveredReceivers: [trustedOnline],
+        trustedPeers: [offlineTrusted],
+        usbReverseAvailable: false,
+        isSenderRunning: true,
+        isUsbTransport: true,
+        expectedPeerPubkeyB64: 'pk-offline',
+      );
+
+      expect(merged.first.pubkeyB64, 'pk-offline');
+      expect(merged.first.activeMode, DeviceTransportMode.usb);
+      expect(merged.first.isUsbReady, isTrue);
+    });
+  });
 }

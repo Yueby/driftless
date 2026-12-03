@@ -10,7 +10,7 @@ Future<int> startPlaybackCapture() async {
   if (rate == null || rate <= 0) {
     throw PlatformException(
       code: 'CAPTURE_START_FAILED',
-      message: '无法开始捕获平板声音，请重试',
+      message: '无法开始采集本机声音，请重试',
     );
   }
   return rate;

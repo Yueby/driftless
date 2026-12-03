@@ -38,6 +38,7 @@ class DiagnosticsView extends StatelessWidget {
     required this.onStartUdpProbe,
     required this.onStopUdpProbe,
     required this.onExportLatencyTrace,
+    this.activeRole,
     this.firewallController,
     this.onCheckFirewall,
     this.onFixFirewall,
@@ -59,6 +60,7 @@ class DiagnosticsView extends StatelessWidget {
   final VoidCallback onStartUdpProbe;
   final VoidCallback onStopUdpProbe;
   final Future<String> Function() onExportLatencyTrace;
+  final String? activeRole;
   final FirewallController? firewallController;
   final FirewallCheckCallback? onCheckFirewall;
   final FirewallFixCallback? onFixFirewall;
@@ -108,13 +110,13 @@ class DiagnosticsView extends StatelessWidget {
     final engineRows = <Widget>[
       KeyValueRow(label: '平台', value: snapshot.platform, mono: true),
       KeyValueRow(
-        label: '设备名称',
+        label: '本机名称',
         value: snapshot.localDeviceName.isNotEmpty
             ? snapshot.localDeviceName
             : '—',
       ),
       KeyValueRow(
-        label: '设备指纹',
+        label: '本机指纹',
         value: snapshot.localFingerprint.isNotEmpty
             ? snapshot.localFingerprint
             : '—',
@@ -162,7 +164,7 @@ class DiagnosticsView extends StatelessWidget {
 
     final udpMetrics = <Widget>[
       MetricTile(
-        label: '收包',
+        label: '已收包',
         value: DriftlessFormat.count(snapshot.packetsReceived),
       ),
       MetricTile(
@@ -215,6 +217,7 @@ class DiagnosticsView extends StatelessWidget {
         // 1. Per-stage Latency Breakdown & Trace Export
         final latencyCard = LatencyBreakdownCard(
           snapshot: snapshot,
+          activeRole: activeRole,
           onExportLatencyTrace: onExportLatencyTrace,
         );
 

@@ -30,9 +30,27 @@ final class Lan extends SenderTarget {
 }
 
 final class Usb extends SenderTarget {
-  const Usb({required this.serial, required super.port, required super.name});
+  const Usb({
+    required this.serial,
+    required super.port,
+    required super.name,
+    this.pubkeyB64,
+  });
 
   final String serial;
+  final String? pubkeyB64;
+}
+
+/// Trusted target reached over Android's `adb reverse` USB loopback route
+/// (`127.0.0.1:19482`).
+final class UsbLoopback extends SenderTarget {
+  const UsbLoopback({
+    required this.pubkeyB64,
+    required super.port,
+    required super.name,
+  });
+
+  final String pubkeyB64;
 }
 
 String normalizedDeviceName(String name) => name.trim().toLowerCase();
@@ -59,39 +77,80 @@ bool isLookalikeOfTrusted(
   });
 }
 
-/// A single physical receiver device, unified across USB (adb) and LAN (mDNS)
-/// discovery so the user switches modes on one device instead of seeing two.
+/// A single physical receiver device, unified across USB (adb / adb reverse)
+/// and LAN (mDNS) discovery so the user switches modes on one device instead of
+/// seeing two.
 class MergedDevice {
-  const MergedDevice({this.usb, this.lan, this.activeMode})
-    : assert(usb != null || lan != null);
+  const MergedDevice({
+    this.usb,
+    this.lan,
+    this.usbLoopbackPeer,
+    this.usbLoopbackReady = false,
+    this.activeMode,
+  }) : assert(usb != null || lan != null || usbLoopbackPeer != null);
 
   final FfiUsbDevice? usb;
   final FfiDiscoveredReceiver? lan;
+
+  /// Trusted peer surfaced over Android's `adb reverse` USB loopback route
+  /// (`127.0.0.1:19482`), either merged with a LAN receiver or standalone when
+  /// offline on Wi-Fi.
+  final FfiTrustedPeer? usbLoopbackPeer;
+
+  /// Whether Android's `adb reverse` USB loopback route is currently ready
+  /// (or actively streaming) for this trusted device.
+  final bool usbLoopbackReady;
 
   /// Currently active transport for this device while the sender is running,
   /// or `null` if this device is not the active stream target.
   final DeviceTransportMode? activeMode;
 
-  bool get hasUsb => usb != null;
+  bool get hasUsb => usb != null || usbLoopbackReady;
   bool get hasLan => lan != null;
-  bool get hasBoth => usb != null && lan != null;
-  bool get isUsbReady => usb != null && usb!.state == 'device';
+  bool get hasBoth => hasUsb && hasLan;
+  bool get isUsbReady =>
+      (usb != null && usb!.state == 'device') || usbLoopbackReady;
   bool get isActive => activeMode != null;
+
+  String? get pubkeyB64 {
+    final lanKey = lan?.pubkeyB64;
+    if (lanKey != null && lanKey.isNotEmpty) return lanKey;
+    final peerKey = usbLoopbackPeer?.pubkeyB64;
+    if (peerKey != null && peerKey.isNotEmpty) return peerKey;
+    return null;
+  }
+
+  String get stableKey {
+    if (usb case final device?) return device.serial;
+    if (lan case final rx?) {
+      return rx.pubkeyB64.isNotEmpty ? rx.pubkeyB64 : '${rx.host}:${rx.port}';
+    }
+    return usbLoopbackPeer!.pubkeyB64;
+  }
 
   SenderTarget targetFor(
     DeviceTransportMode mode,
     Map<String, String> usbDeviceNames,
   ) => switch (mode) {
-    DeviceTransportMode.usb => Usb(
-      serial: usb!.serial,
-      port: lan?.port ?? 19480,
-      name: _usbName(usb!, usbDeviceNames),
-    ),
+    DeviceTransportMode.usb =>
+      usb != null
+          ? Usb(
+              serial: usb!.serial,
+              port: lan?.port ?? 19480,
+              name: _usbName(usb!, usbDeviceNames),
+              pubkeyB64: lan?.pubkeyB64,
+            )
+          : UsbLoopback(
+              pubkeyB64: pubkeyB64!,
+              port: lan?.port ?? 19480,
+              name: displayName(usbDeviceNames),
+            ),
     DeviceTransportMode.lan => Lan.fromReceiver(lan!),
   };
 
   /// Preferred mode when tapping the device row body:
-  /// wired USB if attached and authorized (`state == 'device'`), else LAN.
+  /// wired USB if attached and authorized (`state == 'device'`) or loopback
+  /// ready, else LAN.
   DeviceTransportMode? get preferredMode {
     if (isUsbReady) return DeviceTransportMode.usb;
     if (hasLan) return DeviceTransportMode.lan;
@@ -99,12 +158,17 @@ class MergedDevice {
   }
 
   /// Display title following priority:
-  /// receiver-configured LAN name -> learned USB handshake name -> adb model.
+  /// receiver-configured LAN name -> learned USB handshake name -> adb model ->
+  /// trusted peer name / fingerprint -> LAN host.
   String displayName(Map<String, String> usbDeviceNames) {
     final lanName = lan?.name.trim();
     if (lanName != null && lanName.isNotEmpty) return lanName;
     if (usb case final device?) return _usbName(device, usbDeviceNames);
-    return lan!.host;
+    final peerName = usbLoopbackPeer?.name.trim();
+    if (peerName != null && peerName.isNotEmpty) return peerName;
+    final fp = usbLoopbackPeer?.fingerprint.trim();
+    if (fp != null && fp.isNotEmpty) return fp;
+    return lan?.host ?? '已信任设备';
   }
 
   static String _usbName(
@@ -147,6 +211,8 @@ List<MergedDevice> mergeDevices({
   required List<FfiUsbDevice> usbDevices,
   required List<FfiDiscoveredReceiver> discoveredReceivers,
   Map<String, String> usbDeviceNames = const {},
+  List<FfiTrustedPeer> trustedPeers = const [],
+  bool usbReverseAvailable = false,
   bool isSenderRunning = false,
   bool isUsbTransport = false,
   String? activeUsbSerial,
@@ -157,6 +223,11 @@ List<MergedDevice> mergeDevices({
 }) {
   final matchedRxForUsb = List<int?>.filled(usbDevices.length, null);
   final claimedRx = List<bool>.filled(discoveredReceivers.length, false);
+  final trustedByPubkey = <String, FfiTrustedPeer>{
+    for (final peer in trustedPeers)
+      if (peer.pubkeyB64.isNotEmpty) peer.pubkeyB64: peer,
+  };
+  final seenPubkeys = <String>{};
 
   // Pass 1: primary IP match (`usb.lanIps.contains(rx.host)`).
   for (var u = 0; u < usbDevices.length; u++) {
@@ -192,6 +263,8 @@ List<MergedDevice> mergeDevices({
   DeviceTransportMode? resolveActive(
     FfiUsbDevice? usb,
     FfiDiscoveredReceiver? lan,
+    FfiTrustedPeer? usbLoopbackPeer,
+    bool usbLoopbackReady,
   ) {
     if (!isSenderRunning) return null;
     if (isUsbTransport) {
@@ -199,6 +272,17 @@ List<MergedDevice> mergeDevices({
           activeUsbSerial != null &&
           activeUsbSerial == usb.serial) {
         return DeviceTransportMode.usb;
+      }
+      if (usb == null &&
+          usbLoopbackReady &&
+          expectedPeerPubkeyB64 != null &&
+          expectedPeerPubkeyB64.isNotEmpty) {
+        final key = (lan != null && lan.pubkeyB64.isNotEmpty)
+            ? lan.pubkeyB64
+            : usbLoopbackPeer?.pubkeyB64;
+        if (key == expectedPeerPubkeyB64) {
+          return DeviceTransportMode.usb;
+        }
       }
       return null;
     }
@@ -219,11 +303,18 @@ List<MergedDevice> mergeDevices({
   final active = <MergedDevice>[];
   final nearby = <MergedDevice>[];
 
-  void addEntry(FfiUsbDevice? usb, FfiDiscoveredReceiver? lan) {
+  void addEntry(
+    FfiUsbDevice? usb,
+    FfiDiscoveredReceiver? lan, {
+    FfiTrustedPeer? usbLoopbackPeer,
+    bool usbLoopbackReady = false,
+  }) {
     final entry = MergedDevice(
       usb: usb,
       lan: lan,
-      activeMode: resolveActive(usb, lan),
+      usbLoopbackPeer: usbLoopbackPeer,
+      usbLoopbackReady: usbLoopbackReady,
+      activeMode: resolveActive(usb, lan, usbLoopbackPeer, usbLoopbackReady),
     );
     if (entry.isActive) {
       active.add(entry);
@@ -234,12 +325,47 @@ List<MergedDevice> mergeDevices({
 
   for (var u = 0; u < usbDevices.length; u++) {
     final r = matchedRxForUsb[u];
-    addEntry(usbDevices[u], r != null ? discoveredReceivers[r] : null);
+    final rx = r != null ? discoveredReceivers[r] : null;
+    if (rx != null && rx.pubkeyB64.isNotEmpty) {
+      seenPubkeys.add(rx.pubkeyB64);
+    }
+    addEntry(usbDevices[u], rx);
   }
   for (var r = 0; r < discoveredReceivers.length; r++) {
     if (!claimedRx[r]) {
-      addEntry(null, discoveredReceivers[r]);
+      final rx = discoveredReceivers[r];
+      final key = rx.pubkeyB64;
+      if (key.isNotEmpty) seenPubkeys.add(key);
+      final trustedPeer = key.isNotEmpty ? trustedByPubkey[key] : null;
+      final isTrusted = rx.trusted || trustedPeer != null;
+      final activeLoopback =
+          isSenderRunning &&
+          isUsbTransport &&
+          activeUsbSerial == null &&
+          key.isNotEmpty &&
+          expectedPeerPubkeyB64 == key;
+      final loopbackReady =
+          (usbReverseAvailable && isTrusted && key.isNotEmpty) ||
+          activeLoopback;
+      addEntry(
+        null,
+        rx,
+        usbLoopbackPeer: trustedPeer,
+        usbLoopbackReady: loopbackReady,
+      );
     }
+  }
+  for (final peer in trustedPeers) {
+    final key = peer.pubkeyB64;
+    if (key.isEmpty || seenPubkeys.contains(key)) continue;
+    final activeLoopback =
+        isSenderRunning &&
+        isUsbTransport &&
+        activeUsbSerial == null &&
+        expectedPeerPubkeyB64 == key;
+    if (!usbReverseAvailable && !activeLoopback) continue;
+    seenPubkeys.add(key);
+    addEntry(null, null, usbLoopbackPeer: peer, usbLoopbackReady: true);
   }
 
   int? firstSeen(MergedDevice entry) {
@@ -248,9 +374,10 @@ List<MergedDevice> mergeDevices({
     final usbOrder = usb == null
         ? null
         : discoveryOrder[(usb: true, id: usb.serial)];
-    final lanOrder = lan == null
+    final lanId = lan?.pubkeyB64 ?? entry.usbLoopbackPeer?.pubkeyB64;
+    final lanOrder = lanId == null
         ? null
-        : discoveryOrder[(usb: false, id: lan.pubkeyB64)];
+        : discoveryOrder[(usb: false, id: lanId)];
     if (usbOrder == null) return lanOrder;
     if (lanOrder == null) return usbOrder;
     return usbOrder < lanOrder ? usbOrder : lanOrder;

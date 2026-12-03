@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -5,20 +6,23 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../rust/api.dart';
+import '../sender_controller.dart';
 import 'device_merge.dart';
+import 'firewall_card.dart';
 import 'format.dart';
 import 'glyphs.dart';
 import 'transport_mode_switch.dart';
 import 'widgets.dart';
 
-/// Adaptive Dashboard shared by Windows sender and Android receiver:
+/// Unified role-driven Dashboard shared identically by Windows and Android:
 /// - Hero card: status, active peer / local address, transport, start/stop.
 /// - Two live sparkline cards: end-to-end latency and live RMS level.
-/// - Windows: nearby / trusted receiver list + primary telemetry & collapsed details.
-/// - Android: buffer presets, trusted devices + primary telemetry & collapsed details.
-class DashboardView extends StatelessWidget {
+/// - Send role: nearby / trusted receiver list + primary telemetry & details.
+/// - Receive role: buffer presets, trusted devices + primary telemetry & details.
+class DashboardView extends StatefulWidget {
   const DashboardView({
     super.key,
+    required this.role,
     required this.isAndroid,
     required this.snapshot,
     required this.localIps,
@@ -52,8 +56,16 @@ class DashboardView extends StatelessWidget {
     required this.onSelectDevice,
     required this.onRefreshDiscovery,
     required this.onToggleSender,
+    this.waitingForReceiver = false,
+    this.probeUsbReverse,
+    this.onEnsureDiscovery,
+    this.firewallVerdict,
+    this.onOpenDiagnostics,
+    this.firewallHintDelay = const Duration(seconds: 20),
   });
 
+  /// Active dashboard role: `'send'` or `'receive'`.
+  final String role;
   final bool isAndroid;
   final FfiEngineSnapshot snapshot;
   final List<String> localIps;
@@ -63,13 +75,13 @@ class DashboardView extends StatelessWidget {
   final List<double> levelHistory;
   final int levelRevision;
 
-  // Android receiver
+  // Receive role
   final TextEditingController receiverPortController;
   final double targetBufferMs;
   final bool adaptiveJitterEnabled;
   final bool isReceiverRunning;
 
-  // Windows sender
+  // Send role
   final SenderTarget? lastTarget;
   final Map<({bool usb, String id}), int> discoveryOrder;
   final Map<String, String> lastTrustedHosts;
@@ -95,58 +107,281 @@ class DashboardView extends StatelessWidget {
   final VoidCallback onRefreshDiscovery;
   final VoidCallback onToggleSender;
 
-  bool get _isRunning => isAndroid ? isReceiverRunning : isSenderRunning;
+  /// True while the selected target has not started its receiver yet and the
+  /// app is retrying the connection in the background.
+  final bool waitingForReceiver;
 
-  bool get _isReconnecting => snapshot.state == 'Reconnecting';
+  /// Android-only probe for `adb reverse` USB loopback (`127.0.0.1:19482`),
+  /// polled at ~0.5 Hz only while the send role is visible and idle.
+  final UsbReverseProbe? probeUsbReverse;
+
+  /// Ensures Android LAN discovery has been started when entering send mode.
+  final VoidCallback? onEnsureDiscovery;
+
+  /// Cached Windows inbound firewall verdict checked when receiving starts.
+  final String? firewallVerdict;
+
+  /// Opens the Diagnostics sub-page from the Windows firewall waiting hint.
+  final VoidCallback? onOpenDiagnostics;
+
+  /// Delay before surfacing the Windows firewall waiting hint.
+  final Duration firewallHintDelay;
+
+  @override
+  State<DashboardView> createState() => _DashboardViewState();
+}
+
+class _DashboardViewState extends State<DashboardView>
+    with WidgetsBindingObserver {
+  static const Duration _usbProbeInterval = Duration(seconds: 2);
+
+  Timer? _usbProbeTimer;
+  Timer? _firewallWaitTimer;
+  bool _firewallWaitElapsed = false;
+  bool _usbReverseAvailable = false;
+  bool _usbProbeInFlight = false;
+  bool _appVisible = true;
+  bool _tickerEnabled = true;
+
+  static bool _isLifecycleVisible(AppLifecycleState? state) =>
+      state == null ||
+      state == AppLifecycleState.resumed ||
+      state == AppLifecycleState.inactive;
+
+  bool get _isReceiving => widget.role == 'receive';
+
+  bool get _isRunning =>
+      _isReceiving ? widget.isReceiverRunning : widget.isSenderRunning;
+
+  bool get _isReconnecting => widget.snapshot.state == 'Reconnecting';
 
   bool get _isStreaming =>
-      snapshot.state == 'Sending' || snapshot.state == 'ReceivingStreaming';
+      widget.snapshot.state == 'Sending' ||
+      widget.snapshot.state == 'ReceivingStreaming';
+
+  bool get _isProbeActive => widget.snapshot.state == 'UdpProbeReceiving';
 
   bool get _isSwitching =>
-      busyStarting ||
+      widget.busyStarting ||
       _isReconnecting ||
-      snapshot.awaitingPairConfirmation != null;
+      widget.snapshot.awaitingPairConfirmation != null;
 
-  bool get _isUsbTransport => snapshot.transportMode == 'usb_tcp';
+  bool get _isUsbTransport => widget.snapshot.transportMode == 'usb_tcp';
+
+  bool get _isWindowsWaiting =>
+      !widget.isAndroid &&
+      _isReceiving &&
+      widget.snapshot.state == 'ReceivingWaiting';
+
+  bool get _isAndroidPlaybackCaptureMode {
+    final mode = _isStreaming
+        ? widget.snapshot.captureMode
+        : widget.captureMode;
+    final resolved =
+        ReverseAudioSource.fromCaptureMode(mode) ??
+        ReverseAudioSource.androidPlayback;
+    return resolved == ReverseAudioSource.androidPlayback;
+  }
+
+  bool get _shouldProbeUsb =>
+      widget.isAndroid &&
+      !_isReceiving &&
+      widget.probeUsbReverse != null &&
+      _appVisible &&
+      _tickerEnabled &&
+      !widget.isSenderRunning &&
+      !widget.isReceiverRunning &&
+      !_isProbeActive &&
+      widget.snapshot.awaitingPairConfirmation == null &&
+      !widget.busy &&
+      !widget.busyStarting &&
+      !widget.cancellingPair;
+
+  void _syncFirewallWaitTimer({bool restart = false}) {
+    if (!_isWindowsWaiting) {
+      _firewallWaitTimer?.cancel();
+      _firewallWaitTimer = null;
+      _firewallWaitElapsed = false;
+      return;
+    }
+    if (restart) {
+      _firewallWaitTimer?.cancel();
+      _firewallWaitTimer = null;
+      _firewallWaitElapsed = false;
+    }
+    if (_firewallWaitTimer == null && !_firewallWaitElapsed) {
+      if (widget.firewallHintDelay <= Duration.zero) {
+        _firewallWaitElapsed = true;
+      } else {
+        _firewallWaitTimer = Timer(widget.firewallHintDelay, () {
+          if (!mounted || !_isWindowsWaiting) return;
+          setState(() => _firewallWaitElapsed = true);
+        });
+      }
+    }
+  }
+
+  void _syncUsbProbe({bool restart = false}) {
+    if (!_shouldProbeUsb) {
+      _usbProbeTimer?.cancel();
+      _usbProbeTimer = null;
+      return;
+    }
+    if (restart) {
+      _usbProbeTimer?.cancel();
+      _usbProbeTimer = null;
+    }
+    if (_usbProbeTimer == null) {
+      unawaited(_runUsbProbe());
+      _usbProbeTimer = Timer.periodic(_usbProbeInterval, (_) {
+        unawaited(_runUsbProbe());
+      });
+    }
+  }
+
+  Future<void> _runUsbProbe() async {
+    if (_usbProbeInFlight || !_shouldProbeUsb) return;
+    final probe = widget.probeUsbReverse;
+    if (probe == null) return;
+    _usbProbeInFlight = true;
+    try {
+      final available = await probe();
+      if (!mounted || !_shouldProbeUsb) return;
+      if (available != _usbReverseAvailable) {
+        setState(() => _usbReverseAvailable = available);
+      }
+    } catch (_) {
+      if (!mounted || !_shouldProbeUsb) return;
+      if (_usbReverseAvailable) {
+        setState(() => _usbReverseAvailable = false);
+      }
+    } finally {
+      _usbProbeInFlight = false;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _appVisible = _isLifecycleVisible(WidgetsBinding.instance.lifecycleState);
+    _syncFirewallWaitTimer();
+    if (widget.isAndroid && !_isReceiving && widget.onEnsureDiscovery != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onEnsureDiscovery?.call();
+      });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _syncUsbProbe();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final visible = _isLifecycleVisible(state);
+    if (visible == _appVisible) return;
+    _appVisible = visible;
+    _syncUsbProbe();
+  }
+
+  @override
+  void didUpdateWidget(DashboardView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final enteredAndroidSend =
+        widget.isAndroid &&
+        !_isReceiving &&
+        (!oldWidget.isAndroid || oldWidget.role == 'receive');
+    if (enteredAndroidSend && widget.onEnsureDiscovery != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onEnsureDiscovery?.call();
+      });
+    }
+    if ((!widget.isAndroid || _isReceiving) && _usbReverseAvailable) {
+      _usbReverseAvailable = false;
+    }
+    _syncUsbProbe(
+      restart:
+          oldWidget.probeUsbReverse != widget.probeUsbReverse ||
+          oldWidget.isAndroid != widget.isAndroid ||
+          oldWidget.role != widget.role,
+    );
+    _syncFirewallWaitTimer(
+      restart:
+          oldWidget.firewallHintDelay != widget.firewallHintDelay ||
+          oldWidget.isAndroid != widget.isAndroid ||
+          oldWidget.role != widget.role,
+    );
+  }
+
+  @override
+  void dispose() {
+    _usbProbeTimer?.cancel();
+    _firewallWaitTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   String get _receiverDisplayPort =>
-      DriftlessFormat.receiverDisplayPort(receiverPortController.text);
+      DriftlessFormat.receiverDisplayPort(widget.receiverPortController.text);
 
   String? get _aaudioText {
-    final mode = snapshot.aaudioSharingMode;
+    final mode = widget.snapshot.aaudioSharingMode;
     if (mode == null || mode.isEmpty) return null;
-    final burst = snapshot.aaudioBurstFrames;
+    final burst = widget.snapshot.aaudioBurstFrames;
     return burst > 0 ? '$mode · ${burst}f' : mode;
   }
 
-  int get _effectiveAdaptiveMs => snapshot.adaptiveTargetMs > 0
-      ? snapshot.adaptiveTargetMs.round()
-      : targetBufferMs.round();
+  int get _effectiveAdaptiveMs => widget.snapshot.adaptiveTargetMs > 0
+      ? widget.snapshot.adaptiveTargetMs.round()
+      : widget.targetBufferMs.round();
 
   String? get _activeUsbName {
-    final serial = activeUsbSerial;
-    return usbDeviceNames[serial] ??
-        usbDevices
-            .where((device) => device.serial == serial)
-            .firstOrNull
-            ?.model ??
-        snapshot.peerName;
+    final serial = widget.activeUsbSerial;
+    if (serial != null) {
+      return widget.usbDeviceNames[serial] ??
+          widget.usbDevices
+              .where((device) => device.serial == serial)
+              .firstOrNull
+              ?.model ??
+          widget.snapshot.peerName;
+    }
+    return widget.snapshot.peerName;
+  }
+
+  String _resolveUsbDeviceName(String serial) {
+    final learned = widget.usbDeviceNames[serial]?.trim();
+    if (learned != null && learned.isNotEmpty) return learned;
+    final device = widget.usbDevices
+        .where((d) => d.serial == serial)
+        .firstOrNull;
+    final known = device?.knownName?.trim();
+    if (known != null && known.isNotEmpty) return known;
+    final model = device?.model.trim();
+    if (model != null && model.isNotEmpty) return model;
+    return serial;
   }
 
   (String, StatusTone) _statusBadge() {
-    if (snapshot.awaitingPairConfirmation != null) {
+    if (widget.snapshot.awaitingPairConfirmation != null) {
       return ('等待确认', StatusTone.waiting);
     }
-    return switch (snapshot.state) {
-      'ReceivingStreaming' when isAndroid && snapshot.playbackMuted => (
-        '焦点静音',
-        StatusTone.waiting,
-      ),
+    // The target has not started its receiver yet; the app keeps retrying, so
+    // this is a calm waiting state rather than a connection error.
+    if (widget.waitingForReceiver && widget.snapshot.state != 'Sending') {
+      return ('等待对方开启', StatusTone.waiting);
+    }
+    return switch (widget.snapshot.state) {
+      'ReceivingStreaming' when _isReceiving && widget.snapshot.playbackMuted =>
+        ('焦点静音', StatusTone.waiting),
       'ReceivingStreaming' => ('接收中', StatusTone.active),
-      'Sending' => ('推流中', StatusTone.active),
+      'Sending' => ('发送中', StatusTone.active),
       'Reconnecting' => (
-        snapshot.reconnectAttempt > 0
-            ? '重连中 #${snapshot.reconnectAttempt}'
+        widget.snapshot.reconnectAttempt > 0
+            ? '重连中 #${widget.snapshot.reconnectAttempt}'
             : '重连中',
         StatusTone.waiting,
       ),
@@ -158,17 +393,24 @@ class DashboardView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showBluetoothWarning = isAndroid && snapshot.isBluetoothRoute;
+    final snapshot = widget.snapshot;
+    final isMobile = ViewScope.isMobileOf(context);
+    final minTarget = (widget.isAndroid || isMobile) ? 44.0 : 36.0;
+    final showBluetoothWarning = _isReceiving && snapshot.isBluetoothRoute;
     final btRouteName =
         (snapshot.audioRouteName != null && snapshot.audioRouteName!.isNotEmpty)
         ? snapshot.audioRouteName!
         : '蓝牙音频';
+    final showFirewallHint =
+        _isWindowsWaiting &&
+        _firewallWaitElapsed &&
+        isFirewallVerdictBlocking(widget.firewallVerdict);
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final contentWidth = constraints.maxWidth;
         final wide = contentWidth >= 900;
-        final splitLower = !isAndroid && contentWidth >= 1120;
+        final splitLower = contentWidth >= 1120;
         final ultraWide = contentWidth >= 1560;
         final sectionGap = ultraWide
             ? AppSpacing.xl
@@ -177,22 +419,32 @@ class DashboardView extends StatelessWidget {
           context,
           wide: wide,
           ultraWide: ultraWide,
+          minTarget: minTarget,
         );
         final latencyCard = _buildLatencySparkline(context);
         final levelCard = _buildLevelSparkline(context);
-        final telemetryColumns = isAndroid
+        final telemetryColumns = _isReceiving
             ? (ultraWide ? 4 : 2)
             : (ultraWide || (wide && !splitLower) ? 4 : 2);
+        final windowsUsbStatusRow = (!widget.isAndroid && _isReceiving)
+            ? _buildWindowsUsbStatusRow(
+                context,
+                receiving: widget.isReceiverRunning,
+              )
+            : null;
         final telemetryCard = _TelemetryCard(
-          isAndroid: isAndroid,
+          isReceiving: _isReceiving,
+          isAndroid: widget.isAndroid,
+          minTarget: minTarget,
           snapshot: snapshot,
           isStreaming: _isStreaming,
           isSwitching: _isSwitching,
           isUsbTransport: _isUsbTransport,
-          captureMode: captureMode,
-          redundancyMode: redundancyMode,
+          captureMode: widget.captureMode,
+          redundancyMode: widget.redundancyMode,
           aaudioText: _aaudioText,
           columns: telemetryColumns,
+          usbStatusRow: windowsUsbStatusRow,
         );
 
         return Column(
@@ -226,21 +478,28 @@ class DashboardView extends StatelessWidget {
               SizedBox(height: sectionGap),
               BluetoothRouteWarningCard(routeName: btRouteName),
             ],
+            if (showFirewallHint) ...[
+              SizedBox(height: sectionGap),
+              _buildFirewallHintBox(context, minTarget: minTarget),
+            ],
             SizedBox(height: sectionGap),
-            if (!isAndroid && splitLower)
+            if (!_isReceiving && splitLower)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: sectionGap,
                 children: [
                   Expanded(
                     flex: 6,
-                    child: _buildNearbyReceiversCard(context),
+                    child: _buildNearbyReceiversCard(
+                      context,
+                      minTarget: minTarget,
+                    ),
                   ),
                   Expanded(flex: 5, child: telemetryCard),
                 ],
               )
-            else if (!isAndroid) ...[
-              _buildNearbyReceiversCard(context),
+            else if (!_isReceiving) ...[
+              _buildNearbyReceiversCard(context, minTarget: minTarget),
               SizedBox(height: sectionGap),
               telemetryCard,
             ] else if (wide)
@@ -256,13 +515,19 @@ class DashboardView extends StatelessWidget {
                       children: [_buildBufferCard(context), telemetryCard],
                     ),
                   ),
-                  Expanded(flex: 5, child: _buildTrustedDevicesCard(context)),
+                  Expanded(
+                    flex: 5,
+                    child: _buildTrustedDevicesCard(
+                      context,
+                      minTarget: minTarget,
+                    ),
+                  ),
                 ],
               )
             else ...[
               _buildBufferCard(context),
               const SizedBox(height: AppSpacing.md),
-              _buildTrustedDevicesCard(context),
+              _buildTrustedDevicesCard(context, minTarget: minTarget),
               const SizedBox(height: AppSpacing.md),
               telemetryCard,
             ],
@@ -272,21 +537,213 @@ class DashboardView extends StatelessWidget {
     );
   }
 
+  Widget _buildFirewallHintBox(
+    BuildContext context, {
+    required double minTarget,
+  }) {
+    final cs = context.colorScheme;
+    return Semantics(
+      liveRegion: true,
+      child: QuietNoticeBox(
+        message: '还没有设备连接。可能被 Windows 防火墙拦截，可以去「诊断」一键放行，或改用 USB 连接。',
+        tone: NoticeTone.warning,
+        action: widget.onOpenDiagnostics == null
+            ? null
+            : ElasticButton(
+                child: FilledButton(
+                  onPressed: widget.onOpenDiagnostics,
+                  style: ButtonStyle.from(
+                    backgroundColor: cs.onWarningContainer.withValues(
+                      alpha: 0.14,
+                    ),
+                    foregroundColor: cs.onWarningContainer,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                    ),
+                    minimumSize: Size(0, minTarget),
+                  ),
+                  child: const Text('去诊断'),
+                ),
+              ),
+      ),
+    );
+  }
+
+  Widget? _buildWindowsUsbStatusRow(
+    BuildContext context, {
+    required bool receiving,
+  }) {
+    final cs = context.colorScheme;
+    final readySerials = widget.snapshot.usbReverseReady;
+    final rawError = widget.snapshot.usbReverseError?.trim();
+    final hasError = rawError != null && rawError.isNotEmpty;
+
+    if (readySerials.isEmpty && !hasError && !receiving) {
+      return null;
+    }
+
+    if (readySerials.isNotEmpty) {
+      final names = readySerials.map(_resolveUsbDeviceName).join('、');
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.md,
+          AppSpacing.lg,
+          AppSpacing.md,
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final label = Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: AppSpacing.xs + 2,
+              children: [
+                GlyphIcon(
+                  DriftlessGlyphs.usb,
+                  size: 14,
+                  color: cs.onSurfaceVariant,
+                ),
+                Text(
+                  'USB 连接',
+                  style: AppTextStyle.footnote
+                      .of(context)
+                      .copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
+            );
+            final badge = DriftlessChip(
+              label: 'USB 已就绪 · $names',
+              showDot: true,
+              tone: ChipTone.success,
+            );
+            final compact = constraints.maxWidth < 340;
+            if (compact) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppSpacing.xs + 2,
+                children: [label, badge],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              spacing: AppSpacing.md,
+              children: [
+                label,
+                const Spacer(),
+                Flexible(
+                  flex: 3,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    widthFactor: 1.0,
+                    child: badge,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    }
+
+    if (hasError) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.md,
+          AppSpacing.lg,
+          AppSpacing.md,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          spacing: AppSpacing.xs + 2,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: AppSpacing.xs + 2,
+              children: [
+                GlyphIcon(DriftlessGlyphs.usb, size: 14, color: cs.warning),
+                Text(
+                  'USB 连接',
+                  style: AppTextStyle.footnote
+                      .of(context, emphasized: true)
+                      .copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+            QuietNoticeBox(
+              message: 'USB 通道暂不可用：$rawError',
+              tone: NoticeTone.warning,
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.md,
+        AppSpacing.lg,
+        AppSpacing.md,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: AppSpacing.sm,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: GlyphIcon(
+              DriftlessGlyphs.usb,
+              size: 14,
+              color: cs.onSurfaceVariant,
+            ),
+          ),
+          Expanded(
+            child: Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'USB 连接',
+                  style: AppTextStyle.footnote
+                      .of(context, emphasized: true)
+                      .copyWith(color: cs.onSurfaceVariant),
+                ),
+                Text(
+                  '用数据线连接设备并开启 USB 调试，即可走 USB',
+                  style: AppTextStyle.footnote
+                      .of(context)
+                      .copyWith(color: cs.onSurfaceVariant, height: 1.35),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildHeroCard(
     BuildContext context, {
     required bool wide,
     required bool ultraWide,
+    required double minTarget,
   }) {
     final cs = context.colorScheme;
+    final snapshot = widget.snapshot;
     final (statusLabel, statusTone) = _statusBadge();
-    final orderedIps = DriftlessFormat.orderLocalIps(localIps);
+    final orderedIps = DriftlessFormat.orderLocalIps(widget.localIps);
     final primaryIp = orderedIps.isNotEmpty ? orderedIps.first : null;
     final peerHost = DriftlessFormat.parsePeerHost(snapshot.peerAddr);
     final awaitingPair = snapshot.awaitingPairConfirmation;
 
     final usbTarget =
         (_isStreaming && _isUsbTransport) ||
-        (!isAndroid && !_isRunning && lastTarget is Usb);
+        (!_isReceiving &&
+            !_isRunning &&
+            (widget.lastTarget is Usb || widget.lastTarget is UsbLoopback));
     final Widget? transportChip = usbTarget
         ? const DriftlessChip(
             label: 'USB',
@@ -307,7 +764,7 @@ class DashboardView extends StatelessWidget {
       textScaler.scale(AppTextStyle.caption1.leading) + AppSpacing.sm,
     );
     final heroTitleHeight = math.max(
-      isAndroid ? 44.0 : 36.0,
+      minTarget,
       textScaler.scale(AppTextStyle.title1.leading),
     );
     final heroSubHeight = math.max(
@@ -321,7 +778,7 @@ class DashboardView extends StatelessWidget {
     final heroSubSkeletonStyle = AppTextStyle.footnote.of(context);
 
     final heroButtonLabel = switch ((
-      isAndroid,
+      _isReceiving,
       awaitingPair != null,
       _isReconnecting,
       _isRunning,
@@ -330,8 +787,8 @@ class DashboardView extends StatelessWidget {
       (true, _, _, false) => '开启接收',
       (false, true, _, _) => '取消配对',
       (false, false, true, _) => '取消重连',
-      (false, false, false, true) => '停止推流',
-      _ => '开始推流',
+      (false, false, false, true) => '停止发送',
+      _ => '开始发送',
     };
 
     final surfaceLevel = context.raisedSurfaceLevel;
@@ -374,12 +831,13 @@ class DashboardView extends StatelessWidget {
                         SizedBox(
                           height: heroTitleHeight,
                           width: double.infinity,
-                          child: isAndroid
+                          child: _isReceiving
                               ? Align(
                                   alignment: Alignment.centerLeft,
-                                  child: _buildAndroidHeroAddress(
+                                  child: _buildReceiverHeroAddress(
                                     context,
                                     primaryIp,
+                                    minTarget: minTarget,
                                   ),
                                 )
                               : SkeletonSwap(
@@ -444,11 +902,13 @@ class DashboardView extends StatelessWidget {
                     children: [
                       ScallopedHeroButton(
                         isRunning: _isRunning || awaitingPair != null,
-                        busy: cancellingPair || (busy && awaitingPair == null),
+                        busy: widget.cancellingPair ||
+                            (widget.busy && awaitingPair == null),
                         size: ultraWide ? 80 : (wide ? 76 : 72),
                         semanticLabel: heroButtonLabel,
-                        onPressed:
-                            isAndroid ? onToggleReceiver : onToggleSender,
+                        onPressed: _isReceiving
+                            ? widget.onToggleReceiver
+                            : widget.onToggleSender,
                       ),
                       if (awaitingPair != null)
                         ExcludeSemantics(
@@ -476,6 +936,8 @@ class DashboardView extends StatelessWidget {
     required String? peerHost,
   }) {
     final cs = context.colorScheme;
+    final snapshot = widget.snapshot;
+    final lastTarget = widget.lastTarget;
     if (awaitingPair != null) {
       return Semantics(
         liveRegion: true,
@@ -502,7 +964,7 @@ class DashboardView extends StatelessWidget {
     }
 
     final String? text;
-    if (isAndroid) {
+    if (_isReceiving) {
       if (_isStreaming) {
         final peer = snapshot.peerName?.trim();
         text = (peer != null && peer.isNotEmpty) ? peer : peerHost;
@@ -511,7 +973,7 @@ class DashboardView extends StatelessWidget {
         text = localName.isNotEmpty ? localName : null;
       }
     } else if (_isUsbTransport) {
-      text = activeUsbSerial;
+      text = widget.activeUsbSerial ?? 'USB 直连';
     } else if (_isStreaming) {
       final peer = snapshot.peerName?.trim();
       text = (peer != null && peer.isNotEmpty) ? peer : lastTarget?.name;
@@ -519,6 +981,8 @@ class DashboardView extends StatelessWidget {
       text = name;
     } else if (lastTarget case Usb(:final serial)) {
       text = serial;
+    } else if (lastTarget is UsbLoopback) {
+      text = 'USB 直连';
     } else {
       text = null;
     }
@@ -572,10 +1036,14 @@ class DashboardView extends StatelessWidget {
     );
   }
 
-  Widget _buildAndroidHeroAddress(BuildContext context, String? primaryIp) {
+  Widget _buildReceiverHeroAddress(
+    BuildContext context,
+    String? primaryIp, {
+    required double minTarget,
+  }) {
     final cs = context.colorScheme;
     return ValueListenableBuilder<TextEditingValue>(
-      valueListenable: receiverPortController,
+      valueListenable: widget.receiverPortController,
       builder: (context, _, _) {
         if (primaryIp == null) {
           return Text(
@@ -609,7 +1077,7 @@ class DashboardView extends StatelessWidget {
               padding: const EdgeInsets.all(AppSpacing.sm),
               style: ButtonStyle.from(
                 foregroundColor: cs.onSurfaceVariant,
-                minimumSize: const Size.square(44),
+                minimumSize: Size.square(minTarget),
               ),
               icon: const GlyphIcon(Glyphs.copy, size: 17),
             ),
@@ -621,8 +1089,10 @@ class DashboardView extends StatelessWidget {
 
   Widget _buildSenderHeroTarget(BuildContext context, String? peerHost) {
     final cs = context.colorScheme;
-    final target = lastTarget;
-    final usb = _isUsbTransport || (!_isRunning && target is Usb);
+    final target = widget.lastTarget;
+    final usb =
+        _isUsbTransport ||
+        (!_isRunning && (target is Usb || target is UsbLoopback));
     final title = usb
         ? (_isUsbTransport
               ? _activeUsbName ?? target?.name ?? 'USB 设备'
@@ -641,7 +1111,7 @@ class DashboardView extends StatelessWidget {
       );
     }
     final port = _isRunning
-        ? parsePeerPort(snapshot.peerAddr) ?? target?.port
+        ? parsePeerPort(widget.snapshot.peerAddr) ?? target?.port
         : target?.port;
     final host = !usb && title.contains(':') ? '[$title]' : title;
     return _buildEndpointRichText(
@@ -653,6 +1123,7 @@ class DashboardView extends StatelessWidget {
 
   Widget _buildLatencySparkline(BuildContext context) {
     final cs = context.colorScheme;
+    final snapshot = widget.snapshot;
     final e2eActive = _isStreaming && snapshot.estimatedE2ELatencyMs > 0;
     final e2eValue = e2eActive
         ? snapshot.estimatedE2ELatencyMs.round().toString()
@@ -674,9 +1145,9 @@ class DashboardView extends StatelessWidget {
       value: e2eValue,
       unit: e2eActive ? 'ms' : '',
       subtitle: 'RTT $rttPart · 抖动 $jitterPart',
-      values: latencyHistory,
-      revision: latencyRevision,
-      capacity: latencyHistory.length,
+      values: widget.latencyHistory,
+      revision: widget.latencyRevision,
+      capacity: widget.latencyHistory.length,
       minScale: 40.0,
       chartColor: cs.primary,
       active: _isStreaming,
@@ -688,6 +1159,7 @@ class DashboardView extends StatelessWidget {
 
   Widget _buildLevelSparkline(BuildContext context) {
     final cs = context.colorScheme;
+    final snapshot = widget.snapshot;
     final levelText = DriftlessFormat.dbfs(
       snapshot.rmsDbfs,
       active: _isStreaming,
@@ -710,9 +1182,9 @@ class DashboardView extends StatelessWidget {
       value: levelText,
       unit: levelText == '—' ? '' : 'dB',
       subtitle: '缓冲 $bufPart · 漂移 $driftPart',
-      values: levelHistory,
-      revision: levelRevision,
-      capacity: levelHistory.length,
+      values: widget.levelHistory,
+      revision: widget.levelRevision,
+      capacity: widget.levelHistory.length,
       minScale: 60.0,
       chartColor: cs.tertiary,
       active: _isStreaming,
@@ -722,11 +1194,12 @@ class DashboardView extends StatelessWidget {
     );
   }
 
-  // --- Android Receiver Live Buffer Card ---
+  // --- Receive Role Cards ---
 
   Widget _buildBufferCard(BuildContext context) {
     final cs = context.colorScheme;
-    final showAdaptiveState = adaptiveJitterEnabled && _isRunning;
+    final snapshot = widget.snapshot;
+    final showAdaptiveState = widget.adaptiveJitterEnabled && _isRunning;
     final adaptiveSubtitle = showAdaptiveState
         ? (snapshot.screenOff
               ? '息屏 · $_effectiveAdaptiveMs ms'
@@ -752,8 +1225,8 @@ class DashboardView extends StatelessWidget {
             ),
             child: SegmentedControl<double>(
               segments: DriftlessFormat.bufferSegments,
-              value: DriftlessFormat.nearestBufferPreset(targetBufferMs),
-              onChanged: onBufferPresetChanged,
+              value: DriftlessFormat.nearestBufferPreset(widget.targetBufferMs),
+              onChanged: widget.onBufferPresetChanged,
             ),
           ),
           const CardRowDivider(),
@@ -777,8 +1250,8 @@ class DashboardView extends StatelessWidget {
                   ),
             trailing: Switch(
               semanticLabel: '自适应抗抖动',
-              value: adaptiveJitterEnabled,
-              onChanged: onAdaptiveJitterChanged,
+              value: widget.adaptiveJitterEnabled,
+              onChanged: widget.onAdaptiveJitterChanged,
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -787,8 +1260,12 @@ class DashboardView extends StatelessWidget {
     );
   }
 
-  Widget _buildTrustedDevicesCard(BuildContext context) {
+  Widget _buildTrustedDevicesCard(
+    BuildContext context, {
+    required double minTarget,
+  }) {
     final cs = context.colorScheme;
+    final trustedPeers = widget.trustedPeers;
     return SectionCard(
       info: const Info(label: '已信任设备', glyph: DriftlessGlyphs.shieldLock),
       actions: [
@@ -840,8 +1317,8 @@ class DashboardView extends StatelessWidget {
                 trailing: DriftlessChip(
                   label: '移除',
                   tone: ChipTone.error,
-                  tapTarget: const Size(44, 44),
-                  onPressed: () => onRevokeTrustedPeer(peer),
+                  tapTarget: Size(minTarget, minTarget),
+                  onPressed: () => widget.onRevokeTrustedPeer(peer),
                 ),
               ),
             ],
@@ -852,46 +1329,76 @@ class DashboardView extends StatelessWidget {
     );
   }
 
-  Widget _buildNearbyReceiversCard(BuildContext context) {
+  // --- Send Role Cards ---
+
+  Widget _buildNearbyReceiversCard(
+    BuildContext context, {
+    required double minTarget,
+  }) {
     final cs = context.colorScheme;
-    final activeHost = isSenderRunning && !_isUsbTransport
+    final snapshot = widget.snapshot;
+    final activeHost = widget.isSenderRunning && !_isUsbTransport
         ? DriftlessFormat.parsePeerHost(snapshot.peerAddr)
         : null;
-    final target = lastTarget;
+    final target = widget.lastTarget;
     final lanTarget = target is Lan ? target : null;
-    final activePort = isSenderRunning && !_isUsbTransport
+    final activePort = widget.isSenderRunning && !_isUsbTransport
         ? parsePeerPort(snapshot.peerAddr) ?? lanTarget?.port
         : null;
+    final expectedPubkey = switch (target) {
+      Lan(:final pubkeyB64) => pubkeyB64,
+      Usb(:final pubkeyB64) => pubkeyB64,
+      UsbLoopback(:final pubkeyB64) => pubkeyB64,
+      null => null,
+    };
     final mergedDevices = mergeDevices(
-      usbDevices: usbDevices,
-      discoveredReceivers: discoveredReceivers,
-      usbDeviceNames: usbDeviceNames,
-      isSenderRunning: isSenderRunning,
+      usbDevices: widget.usbDevices,
+      discoveredReceivers: widget.discoveredReceivers,
+      usbDeviceNames: widget.usbDeviceNames,
+      trustedPeers: widget.trustedPeers,
+      usbReverseAvailable: _usbReverseAvailable,
+      isSenderRunning: widget.isSenderRunning,
       isUsbTransport: _isUsbTransport,
-      activeUsbSerial: activeUsbSerial,
+      activeUsbSerial: widget.activeUsbSerial,
       activeLanHost: activeHost,
       activeLanPort: activePort,
-      expectedPeerPubkeyB64: lanTarget?.pubkeyB64,
-      discoveryOrder: discoveryOrder,
+      expectedPeerPubkeyB64: expectedPubkey,
+      discoveryOrder: widget.discoveryOrder,
     );
     final hasDevices = mergedDevices.isNotEmpty;
-    final onlineKeys = {for (final rx in discoveredReceivers) rx.pubkeyB64};
-    final usbPeerName = _isUsbTransport && isSenderRunning
+    final representedKeys = {
+      for (final entry in mergedDevices) ?entry.pubkeyB64,
+    };
+    final usbPeerName = _isUsbTransport && widget.isSenderRunning
         ? normalizedDeviceName(
-            snapshot.peerName ?? usbDeviceNames[activeUsbSerial] ?? '',
+            snapshot.peerName ??
+                widget.usbDeviceNames[widget.activeUsbSerial] ??
+                '',
           )
         : '';
+    // A cabled device whose receiver is not advertising on the LAN has no pubkey
+    // to match, so it would show up twice (USB row + "offline" trusted row).
+    // Treat a trusted peer carrying the same name as an attached USB device as
+    // already represented by that device's row.
+    final usbRowNames = {
+      for (final entry in mergedDevices)
+        if (entry.hasUsb)
+          normalizedDeviceName(entry.displayName(widget.usbDeviceNames)),
+    };
     final offlinePeers = [
-      for (final peer in trustedPeers)
-        if (!onlineKeys.contains(peer.pubkeyB64) &&
+      for (final peer in widget.trustedPeers)
+        if (!representedKeys.contains(peer.pubkeyB64) &&
+            !usbRowNames.contains(normalizedDeviceName(peer.name)) &&
             (usbPeerName.isEmpty ||
                 normalizedDeviceName(peer.name) != usbPeerName))
           peer,
     ];
     final hasOffline = offlinePeers.isNotEmpty;
+    final showAndroidProjectionNote =
+        widget.isAndroid && _isAndroidPlaybackCaptureMode && !_isStreaming;
 
     return SectionCard(
-      info: const Info(label: '设备', glyph: DriftlessGlyphs.radar),
+      info: const Info(label: '附近设备', glyph: DriftlessGlyphs.radar),
       actions: [
         if (hasDevices)
           DriftlessChip(
@@ -899,12 +1406,17 @@ class DashboardView extends StatelessWidget {
             tone: ChipTone.neutral,
           ),
         IconButton(
-          tooltip: '刷新设备',
-          onPressed: onRefreshDiscovery,
+          tooltip: '刷新附近设备',
+          onPressed: () {
+            widget.onRefreshDiscovery();
+            if (_shouldProbeUsb) {
+              unawaited(_runUsbProbe());
+            }
+          },
           iconSize: 18,
           style: ButtonStyle.from(
             foregroundColor: cs.onSurfaceVariant,
-            minimumSize: const Size.square(36),
+            minimumSize: Size.square(minTarget),
           ),
           icon: const GlyphIcon(DriftlessGlyphs.refresh, size: 18),
         ),
@@ -915,16 +1427,22 @@ class DashboardView extends StatelessWidget {
         AppSpacing.lg,
         AppSpacing.lg,
       ),
-      child: (!hasDevices && !hasOffline)
-          ? Text(
-              '未发现设备，请在接收端开启接收',
-              maxLines: 1,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        spacing: AppSpacing.sm,
+        children: [
+          if (!hasDevices && !hasOffline)
+            Text(
+              '未发现附近设备，请在对方开启接收',
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: AppTextStyle.footnote
                   .of(context)
                   .copyWith(color: cs.onSurfaceVariant),
             )
-          : LayoutBuilder(
+          else
+            LayoutBuilder(
               builder: (context, constraints) {
                 final innerWidth = constraints.maxWidth;
                 final maxColumns = innerWidth >= 1480
@@ -933,8 +1451,8 @@ class DashboardView extends StatelessWidget {
                 final onlineTiles = [
                   for (final entry in mergedDevices)
                     KeyedSubtree(
-                      key: ValueKey(entry.usb?.serial ?? entry.lan!.pubkeyB64),
-                      child: _buildDeviceRow(entry),
+                      key: ValueKey(entry.stableKey),
+                      child: _buildDeviceRow(entry, minTarget: minTarget),
                     ),
                 ];
                 final offlineTiles = [
@@ -943,7 +1461,8 @@ class DashboardView extends StatelessWidget {
                       key: ValueKey(('offline', peer.pubkeyB64)),
                       child: _OfflinePeerTile(
                         peer: peer,
-                        isPreferred: preferredPeerPubkey == peer.pubkeyB64,
+                        isPreferred:
+                            widget.preferredPeerPubkey == peer.pubkeyB64,
                       ),
                     ),
                 ];
@@ -963,6 +1482,15 @@ class DashboardView extends StatelessWidget {
                 );
               },
             ),
+          if (showAndroidProjectionNote)
+            Text(
+              '首次发送本机声音时系统会请求屏幕录制授权，仅用于采集音频，不会录屏。',
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(color: cs.onSurfaceVariant, height: 1.4),
+            ),
+        ],
+      ),
     );
   }
 
@@ -987,11 +1515,13 @@ class DashboardView extends StatelessWidget {
     return rows;
   }
 
-  Widget _buildDeviceRow(MergedDevice entry) {
+  Widget _buildDeviceRow(MergedDevice entry, {required double minTarget}) {
     final usb = entry.usb;
     final lan = entry.lan;
-    final matchesTarget = switch (lastTarget) {
+    final entryKey = entry.pubkeyB64;
+    final matchesTarget = switch (widget.lastTarget) {
       Usb(:final serial) => usb?.serial == serial,
+      UsbLoopback(:final pubkeyB64) => entryKey == pubkeyB64,
       Lan(:final host, :final port, :final pubkeyB64) =>
         lan != null &&
             (pubkeyB64 != null
@@ -999,32 +1529,34 @@ class DashboardView extends StatelessWidget {
                 : lan.host == host && lan.port == port),
       null => false,
     };
-    final awaitingPair = snapshot.awaitingPairConfirmation != null;
+    final awaitingPair = widget.snapshot.awaitingPairConfirmation != null;
     final lookalike =
         lan != null &&
         isLookalikeOfTrusted(
-          entry.targetFor(DeviceTransportMode.lan, usbDeviceNames),
-          trustedPeers,
-          lastTrustedHosts: lastTrustedHosts,
+          entry.targetFor(DeviceTransportMode.lan, widget.usbDeviceNames),
+          widget.trustedPeers,
+          lastTrustedHosts: widget.lastTrustedHosts,
         );
     return _DeviceRow(
       entry: entry,
-      usbDeviceNames: usbDeviceNames,
-      selected: !isSenderRunning && matchesTarget,
+      usbDeviceNames: widget.usbDeviceNames,
+      minTarget: minTarget,
+      selected: !widget.isSenderRunning && matchesTarget,
       isReconnecting: _isReconnecting,
       isAwaitingPair: awaitingPair && matchesTarget,
       isSwitching:
           !awaitingPair &&
-          ((busyStarting && matchesTarget) ||
+          ((widget.busyStarting && matchesTarget) ||
               (_isReconnecting && entry.isActive)),
-      isPreferred: lan != null && preferredPeerPubkey == lan.pubkeyB64,
+      isPreferred:
+          entryKey != null && widget.preferredPeerPubkey == entryKey,
       lookalike: lookalike,
-      busy: busy || cancellingPair || awaitingPair,
+      busy: widget.busy || widget.cancellingPair || awaitingPair,
       onConnectUsb: entry.isUsbReady
-          ? () => onSelectDevice(entry, DeviceTransportMode.usb)
+          ? () => widget.onSelectDevice(entry, DeviceTransportMode.usb)
           : null,
       onConnectLan: lan != null
-          ? () => onSelectDevice(entry, DeviceTransportMode.lan)
+          ? () => widget.onSelectDevice(entry, DeviceTransportMode.lan)
           : null,
     );
   }
@@ -1034,7 +1566,9 @@ class DashboardView extends StatelessWidget {
 /// collapsed-by-default disclosure area.
 class _TelemetryCard extends StatefulWidget {
   const _TelemetryCard({
+    required this.isReceiving,
     required this.isAndroid,
+    required this.minTarget,
     required this.snapshot,
     required this.isStreaming,
     required this.isSwitching,
@@ -1043,9 +1577,12 @@ class _TelemetryCard extends StatefulWidget {
     required this.redundancyMode,
     required this.aaudioText,
     required this.columns,
+    this.usbStatusRow,
   });
 
+  final bool isReceiving;
   final bool isAndroid;
+  final double minTarget;
   final FfiEngineSnapshot snapshot;
   final bool isStreaming;
   final bool isSwitching;
@@ -1054,6 +1591,7 @@ class _TelemetryCard extends StatefulWidget {
   final String redundancyMode;
   final String? aaudioText;
   final int columns;
+  final Widget? usbStatusRow;
 
   @override
   State<_TelemetryCard> createState() => _TelemetryCardState();
@@ -1067,12 +1605,15 @@ class _TelemetryCardState extends State<_TelemetryCard>
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
     final snapshot = widget.snapshot;
+    final rawOutLat = snapshot.outputLatencyMs > 0
+        ? snapshot.outputLatencyMs
+        : snapshot.latOutputMs;
     final outLat = DriftlessFormat.ms(
-      snapshot.outputLatencyMs,
-      active: widget.isStreaming && snapshot.outputLatencyMs > 0,
+      rawOutLat,
+      active: widget.isStreaming && rawOutLat > 0,
     );
     final pktCount = DriftlessFormat.count(
-      widget.isAndroid ? snapshot.packetsReceived : snapshot.packetsSent,
+      widget.isReceiving ? snapshot.packetsReceived : snapshot.packetsSent,
     );
     final lostCount = DriftlessFormat.count(snapshot.packetsLost);
     final underrunCount = DriftlessFormat.count(snapshot.underruns);
@@ -1087,7 +1628,7 @@ class _TelemetryCardState extends State<_TelemetryCard>
         skeletonWidth: 56,
       ),
       MetricTile(
-        label: widget.isAndroid ? '已收包' : '已发包',
+        label: widget.isReceiving ? '已收包' : '已发包',
         value: pktCount,
         loading: widget.isSwitching,
         skeletonWidth: 52,
@@ -1140,6 +1681,10 @@ class _TelemetryCardState extends State<_TelemetryCard>
             ),
             child: Column(spacing: AppSpacing.sm, children: rows),
           ),
+          if (widget.usbStatusRow case final usbRow?) ...[
+            const CardRowDivider(),
+            usbRow,
+          ],
           const CardRowDivider(),
           Semantics(
             button: true,
@@ -1150,7 +1695,7 @@ class _TelemetryCardState extends State<_TelemetryCard>
               shape: _expanded
                   ? AppShape.none
                   : AppShape.vertical(bottom: AppCorner.xl),
-              minimum: BoxConstraints(minHeight: widget.isAndroid ? 44 : 36),
+              minimum: BoxConstraints(minHeight: widget.minTarget),
               padding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.lg,
                 vertical: AppSpacing.sm,
@@ -1243,7 +1788,7 @@ class _TelemetryCardState extends State<_TelemetryCard>
         ? (sas != null && sas.isNotEmpty ? '已加密 · $sas' : '已加密')
         : (widget.isStreaming ? '未加密' : '默认开启');
 
-    if (widget.isAndroid) {
+    if (widget.isReceiving) {
       return [
         KeyValueRow(
           label: '采样率',
@@ -1251,12 +1796,13 @@ class _TelemetryCardState extends State<_TelemetryCard>
           loading: widget.isSwitching,
           skeletonWidth: 68,
         ),
-        KeyValueRow(
-          label: 'AAudio',
-          value: widget.aaudioText ?? '—',
-          loading: widget.isSwitching,
-          skeletonWidth: 84,
-        ),
+        if (widget.aaudioText case final aaudio?)
+          KeyValueRow(
+            label: 'AAudio',
+            value: aaudio,
+            loading: widget.isSwitching,
+            skeletonWidth: 84,
+          ),
         KeyValueRow(
           label: '加密',
           value: securityValue,
@@ -1296,9 +1842,10 @@ class _TelemetryCardState extends State<_TelemetryCard>
         skeletonWidth: 48,
       ),
       KeyValueRow(
-        label: '音源',
+        label: '采集音源',
         value: DriftlessFormat.captureModeLabel(
           widget.isStreaming ? snapshot.captureMode : widget.captureMode,
+          isAndroid: widget.isAndroid,
         ),
         loading: widget.isSwitching,
         skeletonWidth: 64,
@@ -1324,6 +1871,7 @@ class _DeviceRow extends StatelessWidget {
   const _DeviceRow({
     required this.entry,
     required this.usbDeviceNames,
+    required this.minTarget,
     required this.selected,
     required this.isReconnecting,
     required this.isAwaitingPair,
@@ -1337,6 +1885,7 @@ class _DeviceRow extends StatelessWidget {
 
   final MergedDevice entry;
   final Map<String, String> usbDeviceNames;
+  final double minTarget;
   final bool selected;
   final bool isReconnecting;
   final bool isAwaitingPair;
@@ -1371,9 +1920,15 @@ class _DeviceRow extends StatelessWidget {
         _ => '${usb.state} · ${usb.serial}',
       };
     }
-    final rx = lan!;
-    final addr = _lanEndpoint(rx);
-    return rx.trusted ? addr : '$addr · 未配对';
+    if (lan != null) {
+      final addr = _lanEndpoint(lan);
+      return lan.trusted ? addr : '$addr · 未配对';
+    }
+    final peer = entry.usbLoopbackPeer;
+    if (peer != null && peer.fingerprint.isNotEmpty) {
+      return 'USB 直连 · ${peer.fingerprint}';
+    }
+    return 'USB 直连';
   }
 
   @override
@@ -1450,6 +2005,7 @@ class _DeviceRow extends StatelessWidget {
             enabled: !busy,
             isReconnecting: isReconnecting,
             onTintedSurface: highlighted,
+            minHeight: minTarget,
             usbSemanticLabel: usbSemantics,
             lanSemanticLabel: lanSemantics,
             onUsb: onConnectUsb,

@@ -110,12 +110,25 @@ abstract final class DriftlessFormat {
     return wire;
   }
 
-  static String captureModeLabel(String? mode) => switch (mode) {
-    'process_loopback' => '系统内录',
-    'endpoint_loopback' => '声卡端点',
-    'test_tone' => '测试音',
-    _ => '系统内录',
-  };
+  /// True when a sender connect failed because nothing is accepting sessions on
+  /// the other side yet (receiver not started, or an adb forward whose device
+  /// port has no listener, which closes right after accepting).
+  static bool isReceiverNotReadyError(String message) {
+    final text = message.toLowerCase();
+    return text.contains('control connection closed') ||
+        text.contains('connection refused') ||
+        text.contains('os error 10061') ||
+        message.contains('积极拒绝');
+  }
+
+  static String captureModeLabel(String? mode, {bool isAndroid = false}) =>
+      switch (mode) {
+        'android_playback' || 'AndroidPlayback' => '本机声音',
+        'process_loopback' || 'ProcessLoopback' => '系统内录',
+        'endpoint_loopback' || 'EndpointLoopback' => '声卡端点',
+        'test_tone' || 'TestTone' => '测试音',
+        _ => isAndroid ? '本机声音' : '系统内录',
+      };
 
   static String redundancyModeLabel(String? mode) => switch (mode) {
     'off' => '关闭',

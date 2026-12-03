@@ -48,15 +48,13 @@ String dashboardRoleAppBarTitle(String role) =>
     role == 'receive' ? '仪表盘 · 接收' : '仪表盘 · 发送';
 
 /// Short plain-language subtitle describing what the selected role does.
-String dashboardRoleDescription(String role, {required bool isAndroid}) =>
-    switch ((isAndroid, role)) {
-      (false, 'receive') => '接收附近设备发来的声音并在此电脑播放',
-      (false, _) => '将此电脑的声音发送到附近设备',
-      (true, 'send') => '将此设备的声音发送到附近电脑',
-      (true, _) => '接收附近设备发来的声音并在此设备播放',
-    };
+String dashboardRoleDescription(String role) => switch (role) {
+  'receive' => '接收附近设备发来的声音并在本机播放',
+  _ => '将本机声音发送到附近设备',
+};
 
-/// Short plain-language lock hint shown whenever the role switch is disabled.
+/// Short plain-language hint shown in place of the role description while the
+/// role switch is temporarily disabled (probe running or start/stop in flight).
 String dashboardRoleLockHint(
   FfiEngineSnapshot snapshot, {
   required String role,
@@ -66,19 +64,17 @@ String dashboardRoleLockHint(
   if (snapshot.state == 'UdpProbeReceiving') {
     return 'UDP 探针运行中 · 请先停止探针再切换';
   }
-  if (snapshot.awaitingPairConfirmation != null) {
-    return '等待配对确认 · 请先取消再切换';
-  }
-  return switch (snapshot.state) {
-    'ReceivingStreaming' => '接收运行中 · 请先停止当前连接再切换',
-    'ReceivingWaiting' => '等待连接中 · 请先停止当前连接再切换',
-    'Sending' => '发送运行中 · 请先停止当前连接再切换',
-    'Reconnecting' => '重连中 · 请先停止当前连接再切换',
-    _ => (busy || cancellingPair)
-        ? '${role == 'receive' ? '接收' : '发送'}切换中 · 请先停止当前连接再切换'
-        : '请先停止当前连接再切换',
-  };
+  return '${role == 'receive' ? '接收' : '发送'}切换中 · 请稍候';
 }
+
+/// Whether role switching must wait: the engine is in an in-flight start/stop
+/// transition or the UDP probe owns it. A running session itself does not block
+/// switching — it is stopped automatically.
+bool isRoleSwitchBlocked(
+  FfiEngineSnapshot snapshot, {
+  bool busy = false,
+  bool cancellingPair = false,
+}) => busy || cancellingPair || snapshot.state == 'UdpProbeReceiving';
 
 /// Compact top-of-dashboard 发送 / 接收 role switch styled consistently with
 /// the dashboard's pill segmented controls.
@@ -109,6 +105,11 @@ class DashboardRoleBar extends StatelessWidget {
     final isMobile = ViewScope.isMobileOf(context);
     final minSegmentHeight = (isAndroid || isMobile) ? 44.0 : 36.0;
     final locked = isEngineSessionActive(
+      snapshot,
+      busy: busy,
+      cancellingPair: cancellingPair,
+    );
+    final blocked = isRoleSwitchBlocked(
       snapshot,
       busy: busy,
       cancellingPair: cancellingPair,
@@ -150,14 +151,16 @@ class DashboardRoleBar extends StatelessWidget {
               glyph: _sendRoleGlyph,
               label: '发送',
               semanticLabel: activeRole == 'send'
-                  ? (locked ? '当前角色：发送，运行中已锁定' : '当前角色：发送')
-                  : (locked ? '发送角色已锁定，请先停止当前连接再切换' : '切换为发送角色'),
+                  ? (locked ? '当前角色：发送，运行中' : '当前角色：发送')
+                  : (blocked
+                        ? '正在处理，请稍候再切换为发送角色'
+                        : (locked ? '切换为发送角色，会自动停止当前连接' : '切换为发送角色')),
               active: activeRole == 'send',
-              locked: locked,
+              locked: blocked,
               showRunningDot: isRunningSession && activeRole == 'send',
               waitingTone: isWaitingTone,
               minHeight: minSegmentHeight,
-              onPressed: (locked || activeRole == 'send')
+              onPressed: (blocked || activeRole == 'send')
                   ? null
                   : () => onRoleChanged('send'),
             ),
@@ -165,14 +168,16 @@ class DashboardRoleBar extends StatelessWidget {
               glyph: DriftlessGlyphs.download,
               label: '接收',
               semanticLabel: activeRole == 'receive'
-                  ? (locked ? '当前角色：接收，运行中已锁定' : '当前角色：接收')
-                  : (locked ? '接收角色已锁定，请先停止当前连接再切换' : '切换为接收角色'),
+                  ? (locked ? '当前角色：接收，运行中' : '当前角色：接收')
+                  : (blocked
+                        ? '正在处理，请稍候再切换为接收角色'
+                        : (locked ? '切换为接收角色，会自动停止当前连接并开启接收' : '切换为接收角色')),
               active: activeRole == 'receive',
-              locked: locked,
+              locked: blocked,
               showRunningDot: isRunningSession && activeRole == 'receive',
               waitingTone: isWaitingTone,
               minHeight: minSegmentHeight,
-              onPressed: (locked || activeRole == 'receive')
+              onPressed: (blocked || activeRole == 'receive')
                   ? null
                   : () => onRoleChanged('receive'),
             ),
@@ -181,70 +186,26 @@ class DashboardRoleBar extends StatelessWidget {
       ),
     );
 
-    final statusCopy = locked
+    // The hero card already shows the running state, so the text next to the
+    // switch is always plain: the role description, or a short wait hint while
+    // the switch is temporarily blocked.
+    final statusCopy = blocked
         ? dashboardRoleLockHint(
             snapshot,
             role: activeRole,
             busy: busy,
             cancellingPair: cancellingPair,
           )
-        : dashboardRoleDescription(activeRole, isAndroid: isAndroid);
+        : dashboardRoleDescription(activeRole);
 
-    final Widget detailWidget;
-    if (locked) {
-      final dotColor = isWaitingTone ? cs.warning : cs.success;
-      detailWidget = DecoratedBox(
-        decoration: ShapeDecoration(
-          color: isWaitingTone
-              ? cs.warningContainer.withValues(alpha: 0.72)
-              : SurfaceLevel.block.colorOf(cs),
-          shape: AppShape.full,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.xs + 2,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            spacing: AppSpacing.sm,
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: dotColor,
-                  shape: BoxShape.circle,
-                ),
-                child: const SizedBox.square(dimension: 6),
-              ),
-              Flexible(
-                child: Text(
-                  statusCopy,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.caption1
-                      .of(context, emphasized: true)
-                      .copyWith(
-                        color: isWaitingTone
-                            ? cs.onWarningContainer
-                            : cs.onSurfaceVariant,
-                      ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    } else {
-      detailWidget = Text(
-        statusCopy,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: AppTextStyle.footnote
-            .of(context)
-            .copyWith(color: cs.onSurfaceVariant),
-      );
-    }
+    final detailWidget = Text(
+      statusCopy,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: AppTextStyle.footnote
+          .of(context)
+          .copyWith(color: cs.onSurfaceVariant),
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {

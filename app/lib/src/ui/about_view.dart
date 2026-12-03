@@ -95,7 +95,7 @@ class AboutView extends StatelessWidget {
                         ],
                       ),
                       Text(
-                        '低延迟、无损的局域网音频推流',
+                        '低延迟、无损的局域网音频传输',
                         style: AppTextStyle.footnote
                             .of(context)
                             .copyWith(color: cs.onSurfaceVariant),

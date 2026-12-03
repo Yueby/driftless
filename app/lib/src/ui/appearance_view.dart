@@ -187,27 +187,17 @@ class AppearanceView extends StatelessWidget {
 
     final glassCard = SectionCard(
       info: const Info(label: '液态玻璃', glyph: DriftlessGlyphs.sparkle),
-      child: isMobile
-          ? Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.xs,
-                AppSpacing.lg,
-                AppSpacing.lg,
-              ),
-              child: glassControl,
-            )
-          : SettingControlRow(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.xs,
-                AppSpacing.lg,
-                AppSpacing.lg,
-              ),
-              label: Text('效果', style: context.listTitleStyle),
-              controlWidth: 360,
-              control: glassControl,
-            ),
+      child: SettingControlRow(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.xs,
+          AppSpacing.lg,
+          AppSpacing.lg,
+        ),
+        label: Text('效果', style: context.listTitleStyle),
+        controlWidth: 360,
+        control: glassControl,
+      ),
     );
 
     return Column(

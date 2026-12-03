@@ -10,6 +10,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'src/bridge.dart';
 import 'src/platform/playback_capture.dart';
 import 'src/rust/api.dart';
+import 'src/sender_controller.dart';
 import 'src/settings_store.dart';
 import 'src/update/platform_actions.dart';
 import 'src/update/update_controller.dart';
@@ -23,7 +24,6 @@ import 'src/ui/firewall_card.dart';
 import 'src/ui/format.dart';
 import 'src/ui/glyphs.dart';
 import 'src/ui/l10n.dart';
-import 'src/ui/reverse_transfer_card.dart';
 import 'src/ui/role_switch_bar.dart';
 import 'src/ui/settings_view.dart';
 import 'src/ui/update_dialog.dart';
@@ -327,6 +327,14 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   bool _autoConnectSuppressed = false;
   bool _multiTrustedHintShown = false;
 
+  // A connect that failed only because the receiver was not listening yet is
+  // retried quietly until the receiver comes up (or the wait times out).
+  SenderTarget? _waitingTarget;
+  DateTime _waitingUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _waitingNextTry = DateTime.fromMillisecondsSinceEpoch(0);
+  static const _waitingTimeout = Duration(minutes: 2);
+  static const _waitingRetryEvery = Duration(seconds: 3);
+
   // Windows Sender state
   SenderTarget? _lastTarget;
   final _discoveryOrder = <({bool usb, String id}), int>{};
@@ -362,8 +370,6 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   String? _audioProbeError;
   String? _udpMessage;
   bool _androidDiscoveryStarted = false;
-  String? _reverseSenderTargetPubkey;
-  ReverseAudioSource _reverseSource = ReverseAudioSource.androidPlayback;
   bool _reverseStopRequested = false;
   late final ReverseSenderController _reverseSender = ReverseSenderController(
     startPlaybackCapture: startPlaybackCapture,
@@ -407,7 +413,12 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   bool get _isSenderRunning =>
       _snapshot.state == 'Sending' || _snapshot.state == 'Reconnecting';
 
-  bool get _isNativeRole => _isAndroid ? _role == 'receive' : _role == 'send';
+  ReverseAudioSource get _androidCaptureSource =>
+      ReverseAudioSource.fromCaptureMode(_settings.captureMode) ??
+      ReverseAudioSource.androidPlayback;
+
+  String get _effectiveCaptureMode =>
+      _isAndroid ? _androidCaptureSource.captureMode : _settings.captureMode;
 
   @override
   void initState() {
@@ -474,28 +485,16 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         !_isSenderRunning &&
         _snapshot.state != 'UdpProbeReceiving' &&
         _snapshot.awaitingPairConfirmation == null;
-    if (_settings.autoEnterRole && engineIdle) {
-      if (_isAndroid && _role == 'receive') {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted &&
-              _role == 'receive' &&
-              !_isReceiverRunning &&
-              !_isSenderRunning &&
-              !_streamBusy) {
-            unawaited(_toggleReceiver());
-          }
-        });
-      } else if (!_isAndroid && _role == 'receive') {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted &&
-              _role == 'receive' &&
-              !_isReceiverRunning &&
-              !_isSenderRunning &&
-              !_streamBusy) {
-            unawaited(_toggleReverseReceiver());
-          }
-        });
-      }
+    if (_settings.autoEnterRole && engineIdle && _role == 'receive') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _role == 'receive' &&
+            !_isReceiverRunning &&
+            !_isSenderRunning &&
+            !_streamBusy) {
+          unawaited(_toggleReceiver());
+        }
+      });
       // Android send requires manual system capture consent each time, so it
       // opens on the send role without auto-starting. Windows send auto-enters
       // via the 1 Hz discovery check below.
@@ -713,13 +712,6 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         _isAndroid &&
         (_lastObservedState == 'Sending' ||
             _lastObservedState == 'Reconnecting');
-    if (_reverseSenderTargetPubkey != null &&
-        !nextSenderActive &&
-        !_streamBusy &&
-        next.awaitingPairConfirmation == null) {
-      _reverseSenderTargetPubkey = null;
-      extraChanged = true;
-    }
     if (wasAndroidSender &&
         !nextSenderActive &&
         !_streamBusy &&
@@ -855,6 +847,29 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
               level: BannerLevel.info,
             );
           }
+        }
+      }
+    }
+
+    // 1 Hz: keep retrying a target whose receiver was not listening yet.
+    if (!_isAndroid && _pollTicks % 20 == 0) {
+      final waiting = _waitingTarget;
+      if (waiting != null) {
+        final now = DateTime.now();
+        if (_role != 'send' || nextSenderActive || nextReceiverActive) {
+          _waitingTarget = null;
+        } else if (now.isAfter(_waitingUntil)) {
+          _waitingTarget = null;
+          _showBanner(
+            '「${waiting.name}」仍未开启接收，已停止自动重试',
+            level: BannerLevel.warning,
+          );
+        } else if (!now.isBefore(_waitingNextTry) &&
+            !_streamBusy &&
+            !_cancellingPair &&
+            next.awaitingPairConfirmation == null) {
+          _waitingNextTry = now.add(_waitingRetryEvery);
+          unawaited(_startSender(waiting, retry: true));
         }
       }
     }
@@ -1014,14 +1029,34 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
 
   // --- Settings & Multi-Device Preference Handlers ---
 
-  void _onRoleChanged(String nextRole) {
+  Future<void> _onRoleChanged(String nextRole) async {
     final normalized = nextRole == 'receive' ? 'receive' : 'send';
     if (normalized == _role) return;
-    if (isEngineSessionActive(
+    if (isRoleSwitchBlocked(
       _snapshot,
       busy: _streamBusy,
       cancellingPair: _cancellingPair,
     )) {
+      return;
+    }
+    // A running session does not block switching: stop it first, then (when
+    // switching to receive) bring the receiver up in its place. Sending is not
+    // auto-started because it needs an explicit target (and, on Android, a
+    // fresh system capture consent).
+    final wasActive = isEngineSessionActive(_snapshot);
+    if (_snapshot.awaitingPairConfirmation != null || _isSenderRunning) {
+      await _handleSenderButton();
+    } else if (_isReceiverRunning) {
+      await _toggleReceiver();
+    }
+    if (!mounted) return;
+    final after = getSnapshot();
+    if (after.awaitingPairConfirmation != null ||
+        after.state == 'Sending' ||
+        after.state == 'Reconnecting' ||
+        after.state == 'ReceivingWaiting' ||
+        after.state == 'ReceivingStreaming') {
+      _showBanner('无法停止当前连接，请手动停止后再切换', level: BannerLevel.warning);
       return;
     }
     setState(() {
@@ -1034,6 +1069,9 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     _barNotifier.value++;
     if (_isAndroid && normalized == 'send') {
       _ensureAndroidDiscoveryStarted(notify: false);
+    }
+    if (wasActive && normalized == 'receive') {
+      await _toggleReceiver();
     }
   }
 
@@ -1067,7 +1105,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     setState(() => _settings.muteLocalOnStream = enabled);
     _persistSettings();
     if (_isSenderRunning) {
-      _showBanner('将在下次开始推流或重连时生效', level: BannerLevel.info);
+      _showBanner('将在下次开始发送或重连时生效', level: BannerLevel.info);
     }
   }
 
@@ -1130,11 +1168,11 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         setState(() => _snapshotNotifier.value = next);
       }
       _showBanner(
-        trimmed.isEmpty ? '已恢复使用系统默认设备名称' : '本机显示名称已更新为 $trimmed',
+        trimmed.isEmpty ? '已恢复使用系统默认本机名称' : '本机名称已更新为 $trimmed',
         level: BannerLevel.success,
       );
     } catch (error) {
-      _showBanner('保存设备名称失败：$error', level: BannerLevel.error);
+      _showBanner('保存本机名称失败：$error', level: BannerLevel.error);
     }
   }
 
@@ -1165,17 +1203,18 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     }
   }
 
-  // --- Android Receiver Actions ---
+  // --- Receiver Actions (Unified Windows + Android) ---
 
   Future<void> _runStreamOp(
     Future<void> Function() operation, {
     bool starting = false,
+    bool keepError = false,
   }) async {
     if (!mounted || _streamBusy || _cancellingPair) return;
     setState(() {
       _streamBusy = true;
       _busyStarting = starting;
-      _streamError = null;
+      if (!keepError) _streamError = null;
     });
     _syncLoadingBar();
     try {
@@ -1203,6 +1242,10 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         await stopEngine();
       }
     } else {
+      if (_isSenderRunning || _snapshot.awaitingPairConfirmation != null) {
+        _reportStreamError('请先停止发送', level: BannerLevel.warning);
+        return;
+      }
       final portError = SettingsStore.validateReceiverPort(
         _settings.receiverPort.text,
       );
@@ -1223,9 +1266,10 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         startAudioReceiver(
           port: port,
           targetBufferMs: _settings.targetBufferMs,
-          tryExclusive: _settings.receiverTryExclusive,
+          tryExclusive: false,
           adaptiveJitter: _settings.adaptiveJitter,
         );
+        unawaited(_firewall?.check(clearNotice: false));
       }
     }
     if (_isAndroid) {
@@ -1329,7 +1373,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     }
   }
 
-  // --- Windows Sender Actions ---
+  // --- Sender Actions (Unified Windows + Android) ---
 
   Future<void> _handleSenderButton() async {
     if (_cancellingPair) return;
@@ -1339,7 +1383,15 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       _autoConnectSuppressed = true;
       _syncLoadingBar();
       try {
-        await stopEngine();
+        if (_isAndroid) {
+          _reverseStopRequested = true;
+          await _reverseSender.stop(
+            cancellingPair: true,
+            snapshotCaptureMode: _snapshot.captureMode,
+          );
+        } else {
+          await stopEngine();
+        }
       } catch (error) {
         _reportStreamError('取消配对失败：$error');
       } finally {
@@ -1358,13 +1410,21 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       await _runStreamOp(() async {
         _autoConnectSuppressed = true;
         _activeUsbSerial = null;
-        await stopEngine();
+        if (_isAndroid) {
+          _reverseStopRequested = true;
+          await _reverseSender.stop(
+            cancellingPair: false,
+            snapshotCaptureMode: _snapshot.captureMode,
+          );
+        } else {
+          await stopEngine();
+        }
       });
     } else if (_lastTarget case final target?) {
       _autoConnectSuppressed = false;
       await _startSender(target);
     } else {
-      _reportStreamError('请在设备列表中选择接收端。', level: BannerLevel.warning);
+      _reportStreamError('请在附近设备中选择目标设备。', level: BannerLevel.warning);
     }
   }
 
@@ -1408,12 +1468,61 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     await _startSender(target);
   }
 
-  Future<void> _startSender(SenderTarget target) => _runStreamOp(() async {
+  Future<void> _startSender(SenderTarget target, {bool retry = false}) =>
+      _runStreamOp(() async {
+    if (!retry) _waitingTarget = null;
+    if (_isReceiverRunning) {
+      _reportStreamError('请先停止接收', level: BannerLevel.warning);
+      return;
+    }
     final switching = _isSenderRunning;
     _lastTarget = target;
     _cancelledSenderStart = false;
     _activeUsbSerial = null;
     final name = target.name;
+
+    if (_isAndroid) {
+      _reverseStopRequested = false;
+      final reverseTarget = switch (target) {
+        Lan(:final host, :final port, :final pubkeyB64) => ReverseLanTarget(
+          FfiDiscoveredReceiver(
+            fullname: '',
+            name: name,
+            host: host,
+            port: port,
+            fingerprint: '',
+            pubkeyB64: pubkeyB64 ?? '',
+            trusted: false,
+          ),
+        ),
+        UsbLoopback(:final pubkeyB64) => ReverseUsbLoopbackTarget(
+          pubkeyB64: pubkeyB64,
+          name: name,
+        ),
+        Usb(:final pubkeyB64) => ReverseUsbLoopbackTarget(
+          pubkeyB64: pubkeyB64 ?? '',
+          name: name,
+        ),
+      };
+      final ok = await _reverseSender.start(
+        target: reverseTarget,
+        source: _androidCaptureSource,
+        switching: switching,
+        sampleFormat: _settings.sampleFormat,
+        redundancyMode: _settings.redundancyMode,
+        isCancelled: () => !mounted || _cancelledSenderStart,
+      );
+      if (!mounted || _cancelledSenderStart) return;
+      if (ok) {
+        _refreshTrustedPeers();
+        _refreshDiscoveredReceivers();
+        if (target case Lan(:final host, pubkeyB64: final key?)) {
+          _lastTrustedHosts[key] = host;
+        }
+      }
+      return;
+    }
+
     final deviceId = _settings.captureMode == 'endpoint_loopback'
         ? _settings.selectedDeviceId
         : null;
@@ -1440,62 +1549,89 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
             sampleFormat: _settings.sampleFormat,
           );
           if (!_cancelledSenderStart) _activeUsbSerial = serial;
+        case UsbLoopback(:final pubkeyB64):
+          await startLoopbackAudioSender(
+            captureMode: _settings.captureMode,
+            deviceId: deviceId,
+            sampleFormat: _settings.sampleFormat,
+            expectedPeerPubkeyB64: pubkeyB64,
+          );
       }
       if (!mounted || _cancelledSenderStart) return;
+      _waitingTarget = null;
+      _streamError = null;
       _refreshTrustedPeers();
       _refreshDiscoveredReceivers();
       if (target case Lan(:final host, pubkeyB64: final key?)) {
         _lastTrustedHosts[key] = host;
       }
-      final connection = target is Usb ? '已通过 USB 有线连接' : '已连接';
-      _showBanner('$connection「$name」并开始推流', level: BannerLevel.success);
+      final connection = (target is Usb || target is UsbLoopback)
+          ? '已通过 USB 有线连接'
+          : '已连接';
+      _showBanner('$connection「$name」并开始发送', level: BannerLevel.success);
     } catch (error) {
       _autoConnectSuppressed = true;
       if (_cancelledSenderStart) return;
-      final connection = target is Usb ? 'USB 连接' : (switching ? '切换至' : '连接');
+      if (DriftlessFormat.isReceiverNotReadyError(error.toString())) {
+        // The other side is not listening yet: say so plainly and keep trying
+        // quietly, so starting the receiver is all that is left to do.
+        if (_waitingTarget == null) {
+          _waitingUntil = DateTime.now().add(_waitingTimeout);
+        }
+        _waitingTarget = target;
+        _waitingNextTry = DateTime.now().add(_waitingRetryEvery);
+        _reportStreamError(
+          '「$name」还没有开启接收，对方开启后会自动连接',
+          level: BannerLevel.warning,
+        );
+        return;
+      }
+      _waitingTarget = null;
+      final connection = (target is Usb || target is UsbLoopback)
+          ? 'USB 连接'
+          : (switching ? '切换至' : '连接');
       _reportStreamError(
         '$connection「$name」失败：$error',
         level: BannerLevel.warning,
       );
     }
-  }, starting: true);
+  }, starting: true, keepError: retry);
 
   Future<void> _refreshDiscovery({bool refreshNetwork = false}) async {
+    if (_isAndroid) {
+      _ensureAndroidDiscoveryStarted(notify: false);
+    }
     try {
       refreshDiscovery();
-      _refreshUsbDevices();
+      if (!_isAndroid) {
+        _refreshUsbDevices();
+      }
       // Probe replies arrive asynchronously.
       await Future.wait<void>([
         Future<void>.delayed(const Duration(milliseconds: 600)),
-        if (refreshNetwork) ...[_loadNetworkDetails(), _loadRenderEndpoints()],
+        if (refreshNetwork) ...[
+          _loadNetworkDetails(),
+          if (!_isAndroid) _loadRenderEndpoints(),
+        ],
       ]);
       if (!mounted) return;
       _refreshDiscoveredReceivers();
       _refreshTrustedPeers();
-      _showBanner('已刷新附近设备');
+      if (refreshNetwork) {
+        if (_networkError == null) {
+          _showBanner('已刷新网络与附近设备');
+        }
+      } else {
+        _showBanner('已刷新附近设备');
+      }
     } catch (error) {
       _showBanner('刷新附近设备失败：$error', level: BannerLevel.error);
     }
   }
 
   Future<void> _refreshAppBar() async {
-    if (_tabIndex == 0 && _role == 'send' && !_isAndroid) {
+    if (_tabIndex == 0 && _role == 'send') {
       await _refreshDiscovery(refreshNetwork: true);
-      return;
-    }
-    if (_tabIndex == 0 && _role == 'send' && _isAndroid) {
-      _ensureAndroidDiscoveryStarted(notify: false);
-      try {
-        refreshDiscovery();
-      } catch (_) {}
-      await Future.wait<void>([
-        _loadNetworkDetails(),
-        Future<void>.delayed(const Duration(milliseconds: 600)),
-      ]);
-      if (!mounted) return;
-      _refreshTrustedPeers();
-      _refreshDiscoveredReceivers();
-      if (_networkError == null) _showBanner('已刷新网络与附近电脑');
       return;
     }
     await Future.wait<void>([
@@ -1508,7 +1644,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       _refreshDiscoveredReceivers();
       _refreshUsbDevices();
     }
-    if (_networkError == null) _showBanner('已刷新网络与设备信息');
+    if (_networkError == null) _showBanner('已刷新网络与本机信息');
   }
 
   // --- Diagnostics Actions ---
@@ -1575,7 +1711,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     }
   }
 
-  // --- Experimental Reverse Transfer Actions (Tablet → PC) ---
+  // --- Android Discovery Helper ---
 
   void _ensureAndroidDiscoveryStarted({bool notify = true}) {
     if (!_isAndroid || _androidDiscoveryStarted) return;
@@ -1587,125 +1723,6 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       return;
     }
     _refreshDiscoveredReceivers(notify: notify);
-  }
-
-  Future<void> _refreshReverseDiscovery() async {
-    if (!_isAndroid) {
-      await _loadNetworkDetails();
-      return;
-    }
-    _ensureAndroidDiscoveryStarted(notify: false);
-    try {
-      refreshDiscovery();
-      await Future<void>.delayed(const Duration(milliseconds: 600));
-      if (!mounted) return;
-      _refreshDiscoveredReceivers();
-      _refreshTrustedPeers();
-      _showBanner('已刷新附近电脑');
-    } catch (error) {
-      _showBanner('刷新附近电脑失败：$error', level: BannerLevel.error);
-    }
-  }
-
-  Future<void> _toggleReverseReceiver() => _runStreamOp(() async {
-    if (_isReceiverRunning) {
-      try {
-        await stopEngine();
-      } catch (error) {
-        _showBanner('停止接收失败：$error', level: BannerLevel.error);
-      }
-      return;
-    }
-    if (_isSenderRunning || _snapshot.awaitingPairConfirmation != null) {
-      _showBanner('请先停止推流', level: BannerLevel.warning);
-      return;
-    }
-    final portError = SettingsStore.validateReceiverPort(
-      _settings.receiverPort.text,
-    );
-    if (portError != null) {
-      _showBanner(portError, level: BannerLevel.warning);
-      return;
-    }
-    final port = int.parse(_settings.receiverPort.text.trim());
-    _persistSettings();
-    try {
-      startAudioReceiver(
-        port: port,
-        targetBufferMs: _settings.targetBufferMs,
-        tryExclusive: false,
-        adaptiveJitter: _settings.adaptiveJitter,
-      );
-      if (!_isAndroid) {
-        unawaited(_firewall?.check(clearNotice: false));
-      }
-    } catch (error) {
-      _showBanner('开启接收失败：$error', level: BannerLevel.error);
-    }
-  });
-
-  Future<void> _startReverseSender(
-    ReverseSendTarget target,
-    ReverseAudioSource source,
-  ) => _runStreamOp(() async {
-    if (_isReceiverRunning) {
-      _showBanner('请先停止接收', level: BannerLevel.warning);
-      return;
-    }
-    final switching = _isSenderRunning;
-    _cancelledSenderStart = false;
-    _reverseStopRequested = false;
-    _reverseSenderTargetPubkey = target.pubkeyB64.isEmpty
-        ? null
-        : target.pubkeyB64;
-    final ok = await _reverseSender.start(
-      target: target,
-      source: source,
-      switching: switching,
-      isCancelled: () => !mounted || _cancelledSenderStart,
-    );
-    if (!mounted || _cancelledSenderStart) return;
-    if (ok) {
-      _refreshTrustedPeers();
-      _refreshDiscoveredReceivers();
-    } else {
-      setState(() => _reverseSenderTargetPubkey = null);
-    }
-  }, starting: true);
-
-  Future<void> _stopReverseSender() async {
-    if (_cancellingPair) return;
-    if (_snapshot.awaitingPairConfirmation != null) {
-      setState(() => _cancellingPair = true);
-      _cancelledSenderStart = true;
-      _reverseStopRequested = true;
-      _syncLoadingBar();
-      try {
-        await _reverseSender.stop(
-          cancellingPair: true,
-          snapshotCaptureMode: _snapshot.captureMode,
-        );
-      } finally {
-        if (mounted) {
-          setState(() {
-            _snapshotNotifier.value = getSnapshot();
-            _reverseSenderTargetPubkey = null;
-            _cancellingPair = false;
-          });
-          _syncLoadingBar();
-        }
-      }
-      return;
-    }
-    if (_streamBusy) return;
-    await _runStreamOp(() async {
-      _reverseStopRequested = true;
-      _reverseSenderTargetPubkey = null;
-      await _reverseSender.stop(
-        cancellingPair: false,
-        snapshotCaptureMode: _snapshot.captureMode,
-      );
-    });
   }
 
   // --- Navigation Helpers ---
@@ -1767,75 +1784,52 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
               cancellingPair: _cancellingPair,
               onRoleChanged: _onRoleChanged,
             ),
-            if (_isNativeRole)
-              DashboardView(
-                key: const ValueKey('dashboard_native'),
-                isAndroid: _isAndroid,
-                snapshot: _snapshot,
-                localIps: _localIps,
-                latencyHistory: _latencyHistory,
-                latencyRevision: _latencyRevision,
-                levelHistory: _levelHistory,
-                levelRevision: _levelRevision,
-                receiverPortController: _settings.receiverPort,
-                targetBufferMs: _settings.targetBufferMs,
-                adaptiveJitterEnabled: _settings.adaptiveJitter,
-                isReceiverRunning: _isReceiverRunning,
-                lastTarget: _lastTarget,
-                discoveryOrder: _discoveryOrder,
-                lastTrustedHosts: _lastTrustedHosts,
-                captureMode: _settings.captureMode,
-                redundancyMode: _settings.redundancyMode,
-                isSenderRunning: _isSenderRunning,
-                discoveredReceivers: _discoveredReceivers,
-                usbDevices: _usbDevices,
-                activeUsbSerial: _activeUsbSerial,
-                usbDeviceNames: _usbDeviceNames,
-                trustedPeers: _trustedPeers,
-                preferredPeerPubkey: _settings.preferredPeerPubkey,
-                busy: _streamBusy,
-                busyStarting: _busyStarting,
-                cancellingPair: _cancellingPair,
-                onBufferPresetChanged: _onBufferPresetChanged,
-                onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
-                onToggleReceiver: _toggleReceiver,
-                onRevokeTrustedPeer: _revokeTrustedPeer,
-                onSelectDevice: _selectDevice,
-                onRefreshDiscovery: _refreshDiscovery,
-                onToggleSender: _handleSenderButton,
-              )
-            else
-              ReverseTransferCard(
-                key: const ValueKey('dashboard_reverse'),
-                isAndroid: _isAndroid,
-                snapshot: _snapshot,
-                localIps: _localIps,
-                receiverPortController: _settings.receiverPort,
-                discoveredReceivers: _discoveredReceivers,
-                trustedPeers: _trustedPeers,
-                usbDevices: _usbDevices,
-                usbDeviceNames: _usbDeviceNames,
-                probeUsbReverse: _isAndroid ? probeUsbReverse : null,
-                busy: _streamBusy,
-                busyStarting: _busyStarting,
-                cancellingPair: _cancellingPair,
-                activeTargetPubkey: _reverseSenderTargetPubkey,
-                selectedSource: _reverseSource,
-                onSourceChanged: (source) =>
-                    setState(() => _reverseSource = source),
-                onReceiverPortChanged: _onReceiverPortChanged,
-                onToggleReceiver: _toggleReverseReceiver,
-                onStartTarget: _startReverseSender,
-                onStopSender: _stopReverseSender,
-                onRefreshDiscovery: _refreshReverseDiscovery,
-                onEnsureDiscovery: _isAndroid
-                    ? _ensureAndroidDiscoveryStarted
-                    : null,
-                firewallVerdict: _isAndroid ? null : _firewall?.verdict,
-                onOpenDiagnostics: _isAndroid
-                    ? null
-                    : () => _openSettings(subPage: SettingsSubPage.diagnostics),
-              ),
+            DashboardView(
+              key: const ValueKey('dashboard'),
+              waitingForReceiver: _waitingTarget != null,
+              role: _role,
+              isAndroid: _isAndroid,
+              snapshot: _snapshot,
+              localIps: _localIps,
+              latencyHistory: _latencyHistory,
+              latencyRevision: _latencyRevision,
+              levelHistory: _levelHistory,
+              levelRevision: _levelRevision,
+              receiverPortController: _settings.receiverPort,
+              targetBufferMs: _settings.targetBufferMs,
+              adaptiveJitterEnabled: _settings.adaptiveJitter,
+              isReceiverRunning: _isReceiverRunning,
+              lastTarget: _lastTarget,
+              discoveryOrder: _discoveryOrder,
+              lastTrustedHosts: _lastTrustedHosts,
+              captureMode: _effectiveCaptureMode,
+              redundancyMode: _settings.redundancyMode,
+              isSenderRunning: _isSenderRunning,
+              discoveredReceivers: _discoveredReceivers,
+              usbDevices: _usbDevices,
+              activeUsbSerial: _activeUsbSerial,
+              usbDeviceNames: _usbDeviceNames,
+              trustedPeers: _trustedPeers,
+              preferredPeerPubkey: _settings.preferredPeerPubkey,
+              busy: _streamBusy,
+              busyStarting: _busyStarting,
+              cancellingPair: _cancellingPair,
+              onBufferPresetChanged: _onBufferPresetChanged,
+              onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
+              onToggleReceiver: _toggleReceiver,
+              onRevokeTrustedPeer: _revokeTrustedPeer,
+              onSelectDevice: _selectDevice,
+              onRefreshDiscovery: _refreshDiscovery,
+              onToggleSender: _handleSenderButton,
+              probeUsbReverse: _isAndroid ? probeUsbReverse : null,
+              onEnsureDiscovery: _isAndroid
+                  ? _ensureAndroidDiscoveryStarted
+                  : null,
+              firewallVerdict: _isAndroid ? null : _firewall?.verdict,
+              onOpenDiagnostics: _isAndroid
+                  ? null
+                  : () => _openSettings(subPage: SettingsSubPage.diagnostics),
+            ),
           ],
         ),
       );
@@ -1878,6 +1872,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           onStartUdpProbe: _startUdpProbe,
           onStopUdpProbe: _stopUdpProbe,
           onExportLatencyTrace: exportLatencyTrace,
+          activeRole: _role,
           firewallController: _firewall,
         ),
       );
@@ -1909,7 +1904,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           targetBufferMs: _settings.targetBufferMs,
           adaptiveJitterEnabled: _settings.adaptiveJitter,
           receiverTryExclusive: _settings.receiverTryExclusive,
-          captureMode: _settings.captureMode,
+          captureMode: _effectiveCaptureMode,
           sampleFormat: _settings.sampleFormat,
           redundancyMode: _settings.redundancyMode,
           endpoints: _endpoints,
@@ -1983,6 +1978,9 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         activeStreamError != null && activeStreamError.isNotEmpty;
     final hasDistinctEngineError =
         !_isSenderReconnecting &&
+        // While waiting for the receiver the friendly notice already explains
+        // the engine's raw "control connection closed".
+        _waitingTarget == null &&
         engineError != null &&
         engineError.isNotEmpty &&
         (!hasStreamError ||
@@ -2047,10 +2045,8 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         _settingsSubPage == SettingsSubPage.diagnostics;
 
     final refreshTooltip = _tabIndex == 0
-        ? (_role == 'receive'
-              ? '刷新本机 IP'
-              : (_isAndroid ? '刷新网络与附近电脑' : '刷新网络与设备'))
-        : (_isAndroid ? '刷新本机 IP' : '刷新网络与设备');
+        ? (_role == 'receive' ? '刷新网络与局域网 IP' : '刷新网络与附近设备')
+        : '刷新网络与本机信息';
 
     final actions = <Widget>[
       if (showRefresh)
@@ -2241,7 +2237,7 @@ class _PairingRequestRoute extends PopupRoute<bool>
                 ),
               ],
               child: Text(
-                '${pending.host} · 校验码 ${pending.sasCode}\n允许后将信任此设备。',
+                '${pending.host} · 校验码 ${pending.sasCode}\n允许后将信任对方。',
               ),
             ),
           ),

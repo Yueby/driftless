@@ -13,7 +13,7 @@ typedef FirewallFixCallback = Future<FfiFirewallFixResult> Function();
 typedef FirewallRemoveCallback = Future<FfiFirewallFixResult> Function();
 
 /// Returns true when [verdict] represents a Windows firewall state that may
-/// block inbound Wi-Fi connections from a tablet.
+/// block inbound Wi-Fi connections from nearby devices.
 bool isFirewallVerdictBlocking(String? verdict) {
   if (verdict == null || verdict.isEmpty) return false;
   return verdict != 'ok' && verdict != 'off' && verdict != 'unsupported';
@@ -349,9 +349,9 @@ class _FirewallCardState extends State<FirewallCard> {
             .where((p) => p.isNotEmpty)
             .join('/');
     return switch (status.verdict) {
-      'ok' => '已放行，平板可以连接到这台电脑',
-      'no_allow_for_profile' => '当前网络（$profileText）没有放行 Driftless，平板可能连不上',
-      'blocked' => 'Driftless 被防火墙明确拦截，平板无法通过 Wi-Fi 连接',
+      'ok' => '已放行，附近设备可以连接到本机',
+      'no_allow_for_profile' => '当前网络（$profileText）没有放行 Driftless，附近设备可能连不上',
+      'blocked' => 'Driftless 被防火墙明确拦截，附近设备无法通过 Wi-Fi 连接',
       'policy_managed' => '防火墙由组织策略管理，无法在这里修改',
       'off' => '防火墙已关闭，不会拦截',
       'unknown' => '无法判断（可能使用第三方防火墙），连接不上时请手动放行 Driftless',
@@ -375,7 +375,7 @@ class _FirewallCardState extends State<FirewallCard> {
       'unknown' =>
         '点击后将弹出一次系统权限确认，尝试添加 Windows 防火墙放行规则；也可改用 USB 有线连接。',
       'ok' => '仅移除 Driftless 添加的入站规则，操作时会弹出一次系统权限确认。',
-      'policy_managed' => '如需通过 Wi-Fi 接收平板声音，请联系管理员放行 Driftless，或改用 USB 有线连接。',
+      'policy_managed' => '如需通过 Wi-Fi 接收附近设备声音，请联系管理员放行 Driftless，或改用 USB 有线连接。',
       _ => null,
     };
   }
