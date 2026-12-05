@@ -105,4 +105,6 @@ For the architecture and protocol, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.
 
 ## License
 
+Copyright © 2026 Yueby.
+
 Driftless is licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`). The Flutter app uses `prism_ui` (GPL-3.0) and is built into the same binary as the Rust crates, so the whole project follows GPL-3.0.

@@ -105,4 +105,6 @@ Release 构建：`.\scripts\build-native.ps1 -Target windows -RustProfile releas
 
 ## 许可
 
+Copyright © 2026 Yueby.
+
 Driftless 采用 [GNU General Public License v3.0](LICENSE)（`GPL-3.0-only`）。Flutter 应用使用了 `prism_ui`（GPL-3.0），并与 Rust crates 编进同一个二进制，所以整个项目遵循 GPL-3.0。
