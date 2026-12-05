@@ -48,6 +48,7 @@ class DriftlessApp extends StatefulWidget {
 class _DriftlessAppState extends State<DriftlessApp>
     with WidgetsBindingObserver {
   bool _viewEmpty = false;
+  bool _themeReady = false;
   late final Future<void> _initFuture = _initializeApp();
   AppearanceSettings _appearance = AppearanceSettings(
     useDynamicColor: Platform.isAndroid,
@@ -58,7 +59,16 @@ class _DriftlessAppState extends State<DriftlessApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncViewMetrics());
-    unawaited(_loadSystemAccentColor());
+    // The saved appearance and the system accent colour both arrive asynchronously. Each one
+    // changes the theme, and prism_ui snapshots the app on a theme change, which throws on the
+    // still-empty first frames and can leave a grey error widget. So PrismApp is only mounted
+    // once both are in, and the theme stays put during startup.
+    Future.wait<void>([
+      _initFuture.then((_) {}, onError: (_) {}),
+      _loadSystemAccentColor(),
+    ]).whenComplete(() {
+      if (mounted) setState(() => _themeReady = true);
+    });
   }
 
   @override
@@ -130,6 +140,14 @@ class _DriftlessAppState extends State<DriftlessApp>
 
   @override
   Widget build(BuildContext context) {
+    if (!_themeReady) {
+      final dark =
+          View.of(context).platformDispatcher.platformBrightness ==
+          Brightness.dark;
+      return ColoredBox(
+        color: dark ? const Color(0xFF0E1214) : const Color(0xFFF4F6F7),
+      );
+    }
     if (!_viewEmpty || _lightTheme == null) {
       final seed = _appearance.effectiveSeedColor;
       _lightTheme = ThemeData(
