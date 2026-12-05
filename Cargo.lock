@@ -491,7 +491,7 @@ dependencies = [
 
 [[package]]
 name = "driftless-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "ctrlc",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "driftless-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "audioadapter-buffers",
  "base64",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "driftless-engine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "driftless-core",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "driftless-ffi"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "driftless-engine",
  "driftless-platform-win",
@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "driftless-platform-android"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "driftless-core",
  "libc",
@@ -558,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "driftless-platform-win"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "driftless-core",
