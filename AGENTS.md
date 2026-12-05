@@ -33,7 +33,7 @@
    - Public internet, NAT traversal, application-level retransmission, and FEC are out of scope.
 
 ## Code Style & Validation
-- License: Rust crates are dual `MIT OR Apache-2.0`; Flutter app (`app/`) uses `prism_ui` (`GPL-3.0`), so distributed Flutter app binaries follow `GPL-3.0`.
+- License: the whole repository is `GPL-3.0-only` (see `LICENSE`). The Flutter app (`app/`) links `prism_ui` (`GPL-3.0`) into the same binary as the Rust crates, so everything distributed with it follows `GPL-3.0`.
 - Keep crates strictly layered (`driftless-core` has zero platform/OS audio dependencies).
 - Run `scripts\check.ps1` before declaring changes done. It runs workspace Rust tests and Clippy, Android Clippy, Flutter analyze and tests, and a binding freshness check.
 - If the script is unavailable, before declaring Rust changes done, run `cargo test --workspace` and `cargo clippy --workspace --all-targets`.

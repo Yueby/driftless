@@ -8,7 +8,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Yueby/driftless?style=flat-square&color=2f81f7)](https://github.com/Yueby/driftless/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%C2%B7%20Android%2010%2B-555?style=flat-square)](#安装与首次配对)
-[![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0%20%C2%B7%20GPL--3.0%20app-555?style=flat-square)](#许可)
+[![License](https://img.shields.io/badge/license-GPL--3.0-555?style=flat-square)](LICENSE)
 
 [English](README.md) · **简体中文**
 
@@ -105,4 +105,4 @@ Release 构建：`.\scripts\build-native.ps1 -Target windows -RustProfile releas
 
 ## 许可
 
-Rust crates 采用 `MIT OR Apache-2.0`；`app/` 中的 Flutter 应用使用 `prism_ui`（GPL-3.0），分发的应用二进制遵循 GPL-3.0。
+Driftless 采用 [GNU General Public License v3.0](LICENSE)（`GPL-3.0-only`）。Flutter 应用使用了 `prism_ui`（GPL-3.0），并与 Rust crates 编进同一个二进制，所以整个项目遵循 GPL-3.0。
