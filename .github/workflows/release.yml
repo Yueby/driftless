@@ -96,9 +96,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
-        with:
-          tool: cargo-ndk
+      - name: Install cargo-ndk
+        shell: pwsh
+        run: cargo install --locked cargo-ndk
 
       - name: Install the pinned NDK
         shell: pwsh
