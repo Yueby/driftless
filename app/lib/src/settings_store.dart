@@ -36,6 +36,9 @@ class SettingsStore {
   bool pauseOnNoisy = true;
   String? preferredPeerPubkey;
   String multiDevicePolicy = 'reject_busy';
+  bool stopOnAudioDeviceEnabled = false;
+  String stopOnAudioDeviceMode = 'any';
+  List<FfiStoredAudioDevice> stopOnAudioDevices = [];
 
   // Receiver
   final receiverPort = TextEditingController(
@@ -105,6 +108,11 @@ class SettingsStore {
             saved.preferredPeerPubkey!.isNotEmpty)
         ? saved.preferredPeerPubkey
         : null;
+    stopOnAudioDeviceEnabled = saved.stopOnAudioDeviceEnabled;
+    stopOnAudioDeviceMode = saved.stopOnAudioDeviceMode == 'default_only'
+        ? 'default_only'
+        : 'any';
+    stopOnAudioDevices = List.of(saved.stopOnAudioDevices);
     multiDevicePolicy = saved.multiDevicePolicy.isNotEmpty
         ? saved.multiDevicePolicy
         : 'reject_busy';
@@ -151,6 +159,9 @@ class SettingsStore {
       pauseOnNoisy: pauseOnNoisy,
       preferredPeerPubkey: preferredPeerPubkey,
       multiDevicePolicy: multiDevicePolicy,
+      stopOnAudioDeviceEnabled: stopOnAudioDeviceEnabled,
+      stopOnAudioDeviceMode: stopOnAudioDeviceMode,
+      stopOnAudioDevices: stopOnAudioDevices,
       receiverPort: port,
       targetBufferMs: targetBufferMs,
       adaptiveJitter: adaptiveJitter,

@@ -6,9 +6,81 @@ use driftless_engine::{
 };
 use std::net::{Ipv4Addr, ToSocketAddrs};
 
+pub struct FfiStoredAudioDevice {
+    pub device_id: String,
+    pub name: String,
+}
+
+pub struct FfiWatchableAudioEndpoint {
+    pub device_id: String,
+    pub name: String,
+    pub state: String,
+    pub is_default: bool,
+    pub is_headphone_hint: bool,
+}
+
+#[cfg_attr(target_os = "android", derive(serde::Serialize))]
+pub struct FfiAutoStopNotice {
+    pub seq: u64,
+    pub reason: String,
+    pub device_name: String,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_stop_on_audio_device_enabled(enabled: bool) -> Result<(), String> {
+    Engine::global()
+        .set_stop_on_audio_device_enabled(enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_stop_on_audio_device_mode(mode: String) -> Result<(), String> {
+    let mode = driftless_engine::AudioDeviceStopMode::from_str_lossy(&mode)?;
+    Engine::global()
+        .set_stop_on_audio_device_mode(mode)
+        .map_err(|e| e.to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_stop_on_audio_devices(devices: Vec<FfiStoredAudioDevice>) -> Result<(), String> {
+    let devices = devices
+        .into_iter()
+        .map(|d| driftless_engine::StoredAudioDevice {
+            device_id: d.device_id,
+            name: d.name,
+        })
+        .collect();
+    Engine::global()
+        .set_stop_on_audio_devices(devices)
+        .map_err(|e| e.to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn active_auto_stop_audio_device() -> Result<Option<String>, String> {
+    Engine::global().check_auto_stop_audio_device()
+}
+
+pub fn list_watchable_render_endpoints() -> Result<Vec<FfiWatchableAudioEndpoint>, String> {
+    Ok(Engine::global()
+        .list_watchable_render_endpoints()?
+        .into_iter()
+        .map(|endpoint| FfiWatchableAudioEndpoint {
+            device_id: endpoint.device_id,
+            name: endpoint.name,
+            state: endpoint.state,
+            is_default: endpoint.is_default,
+            is_headphone_hint: endpoint.is_headphone_hint,
+        })
+        .collect())
+}
+
+#[flutter_rust_bridge::frb]
 #[derive(Default)]
 #[cfg_attr(target_os = "android", derive(serde::Serialize))]
 pub struct FfiEngineSnapshot {
+    #[frb(default = false)]
+    pub stop_on_audio_device_enabled: bool,
+    pub last_auto_stop: Option<FfiAutoStopNotice>,
     pub instance_id: u64,
     pub state: String,
     pub platform: String,
@@ -177,7 +249,14 @@ pub fn remove_firewall_rule() -> FfiFirewallFixResult {
     }
 }
 
+#[flutter_rust_bridge::frb]
 pub struct FfiAppSettings {
+    #[frb(default = false)]
+    pub stop_on_audio_device_enabled: bool,
+    #[frb(default = "any")]
+    pub stop_on_audio_device_mode: String,
+    #[frb(default = [])]
+    pub stop_on_audio_devices: Vec<FfiStoredAudioDevice>,
     pub device_name: String,
     pub default_role: String,
     pub auto_enter_role: bool,
@@ -207,6 +286,16 @@ pub struct FfiAppSettings {
 pub fn get_settings() -> FfiAppSettings {
     let settings = Engine::global().settings();
     FfiAppSettings {
+        stop_on_audio_device_enabled: settings.stop_on_audio_device_enabled,
+        stop_on_audio_device_mode: settings.stop_on_audio_device_mode.as_str().into(),
+        stop_on_audio_devices: settings
+            .stop_on_audio_devices
+            .into_iter()
+            .map(|d| FfiStoredAudioDevice {
+                device_id: d.device_id,
+                name: d.name,
+            })
+            .collect(),
         device_name: settings.device_name,
         default_role: settings.default_role,
         auto_enter_role: settings.auto_enter_role,
@@ -236,7 +325,7 @@ pub fn get_settings() -> FfiAppSettings {
 #[flutter_rust_bridge::frb(sync)]
 pub fn save_settings(settings: FfiAppSettings) -> Result<(), String> {
     Engine::global()
-        .save_settings(AppSettings {
+        .save_general_settings(AppSettings {
             device_name: settings.device_name,
             default_role: settings.default_role,
             auto_enter_role: settings.auto_enter_role,
@@ -260,6 +349,7 @@ pub fn save_settings(settings: FfiAppSettings) -> Result<(), String> {
             seed_color_argb: settings.seed_color_argb,
             color_style: settings.color_style,
             liquid_glass_quality: settings.liquid_glass_quality,
+            ..AppSettings::default()
         })
         .map_err(|error| error.to_string())
 }
@@ -409,6 +499,12 @@ pub fn get_snapshot() -> FfiEngineSnapshot {
         EngineState::Error => "Error",
     };
     FfiEngineSnapshot {
+        stop_on_audio_device_enabled: snapshot.stop_on_audio_device_enabled,
+        last_auto_stop: snapshot.last_auto_stop.map(|notice| FfiAutoStopNotice {
+            seq: notice.seq,
+            reason: notice.reason,
+            device_name: notice.device_name,
+        }),
         instance_id: snapshot.instance_id,
         state: state.into(),
         platform: snapshot.platform,

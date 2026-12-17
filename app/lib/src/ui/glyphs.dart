@@ -455,4 +455,39 @@ abstract final class DriftlessGlyphs {
       GlyphVertex(16.1, 15.2),
     ], role: GlyphRole.line),
   ]);
+
+  /// Over-ear headphones for audio endpoint detection and auto-stop controls.
+  static const headphones = Glyph([
+    GlyphArc(12.0, 11.8, 7.6, math.pi, math.pi, role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(4.4, 11.8),
+      GlyphVertex(4.4, 14.7),
+    ], role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(19.6, 11.8),
+      GlyphVertex(19.6, 14.7),
+    ], role: GlyphRole.line),
+    GlyphBox(4.4, 13.0, 8.2, 19.4, 1.7, role: GlyphRole.line),
+    GlyphBox(15.8, 13.0, 19.6, 19.4, 1.7, role: GlyphRole.line),
+  ]);
+
+  /// Speaker with cross mark for local mute quick toggle.
+  static const volumeOff = Glyph([
+    GlyphPolyline([
+      GlyphVertex(3.8, 9.4, 1.0),
+      GlyphVertex(7.4, 9.4),
+      GlyphVertex(12.2, 5.4, 0.8),
+      GlyphVertex(12.2, 18.6, 0.8),
+      GlyphVertex(7.4, 14.6),
+      GlyphVertex(3.8, 14.6, 1.0),
+    ], closed: true, role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(15.6, 9.4),
+      GlyphVertex(20.4, 14.6),
+    ], role: GlyphRole.line),
+    GlyphPolyline([
+      GlyphVertex(20.4, 9.4),
+      GlyphVertex(15.6, 14.6),
+    ], role: GlyphRole.line),
+  ]);
 }

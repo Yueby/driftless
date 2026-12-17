@@ -10,6 +10,7 @@ import 'package:driftless/src/ui/glyphs.dart';
 import 'package:driftless/src/ui/l10n.dart';
 import 'package:driftless/src/ui/role_switch_bar.dart';
 import 'package:driftless/src/ui/settings_view.dart';
+import 'package:driftless/src/ui/trusted_peers_view.dart';
 import 'package:driftless/src/ui/widgets.dart';
 import 'package:driftless/src/update/app_version.dart';
 import 'package:driftless/src/update/update_controller.dart';
@@ -305,7 +306,6 @@ DashboardView _buildDashboard(TextEditingController portCtrl) {
     onBufferPresetChanged: (_) {},
     onAdaptiveJitterChanged: (_) {},
     onToggleReceiver: () {},
-    onRevokeTrustedPeer: (_) {},
     onSelectDevice: (_, _) {},
     onRefreshDiscovery: () {},
     onToggleSender: () {},
@@ -330,7 +330,6 @@ SettingsView _buildSettings(
       state: 'Idle',
       platform: isAndroid ? 'android' : 'windows',
     ),
-    localIps: const ['192.168.31.10'],
     busy: false,
     isReceiverRunning: false,
     isSenderRunning: false,
@@ -342,7 +341,6 @@ SettingsView _buildSettings(
     launchAtStartup: false,
     pauseOnNoisy: true,
     multiDevicePolicy: 'reject_busy',
-    preferredPeerPubkey: 'pk-pad',
     deviceNameController: nameCtrl,
     trustedPeers: [peer],
     discoveredReceivers: const [],
@@ -366,13 +364,11 @@ SettingsView _buildSettings(
     onPauseOnNoisyChanged: (_) {},
     onMultiDevicePolicyChanged: (_) {},
     onSaveDeviceName: () {},
-    onTogglePreferredPeer: (_) {},
-    onRevokeTrustedPeer: (_) {},
+    onOpenTrustedPeers: () {},
     onReceiverPortChanged: (_) {},
     onBufferPresetChanged: (_) {},
     onAdaptiveJitterChanged: (_) {},
     onTryExclusiveChanged: (_) {},
-    onRefreshIps: () {},
     onCaptureModeChanged: (_) {},
     onDeviceChanged: (_) {},
     onRefreshEndpoints: () {},
@@ -439,7 +435,7 @@ void main() {
         greaterThanOrEqualTo(cardRectForTitle('附近设备').bottom),
       );
 
-      // 1280: top row in 1 row, lower section still stacked (preserves 1100-1300 look)
+      // 1280: top row in 1 row, lower section splits cleanly side-by-side (splitLower >= 960)
       await pumpAt(const Size(1280, 800));
       final hero1280 = tester.getRect(find.byType(HeroStatusBackdrop));
       final spark1280 = tester.getRect(find.byType(SparklineCard).last);
@@ -447,7 +443,8 @@ void main() {
       final telemetry1280 = cardRectForTitle('链路遥测');
       expect(hero1280.top, closeTo(84.0, 0.5));
       expect(spark1280.top, closeTo(hero1280.top, 0.5));
-      expect(telemetry1280.top, greaterThanOrEqualTo(devices1280.bottom));
+      expect(devices1280.top, closeTo(telemetry1280.top, 0.5));
+      expect(telemetry1280.left, greaterThan(devices1280.right));
       expect(spark1280.right, greaterThanOrEqualTo(1280 * 0.85));
 
       // 1920: full-width grid, Devices & Telemetry side-by-side, top clearance preserved
@@ -543,12 +540,12 @@ void main() {
       }
 
       List<Rect> allCardRects() => [
-        for (var i = 0; i < 7; i++)
+        for (var i = 0; i < 5; i++)
           tester.getRect(find.byType(SectionCard).at(i)),
       ];
 
       void expectSingleColumn(List<Rect> rects) {
-        expect(rects, hasLength(7));
+        expect(rects, hasLength(5));
         for (var i = 1; i < rects.length; i++) {
           expect(rects[i].left, closeTo(rects[0].left, 0.5));
           expect(rects[i].right, closeTo(rects[0].right, 0.5));
@@ -963,11 +960,33 @@ void main() {
             ),
           ),
           (
-            '关于',
+            '关于与更新',
             AdaptivePageScrollView.singleColumnMaxWidth,
             true,
             false,
             AboutView(updates: updates, onInstallStarted: () {}),
+          ),
+          (
+            '已信任设备',
+            AdaptivePageScrollView.singleColumnMaxWidth,
+            true,
+            false,
+            TrustedPeersView(
+              isAndroid: size.width < 680,
+              trustedPeers: [
+                FfiTrustedPeer(
+                  pubkeyB64: 'pk-pad',
+                  fingerprint: '1122-3344',
+                  name: 'Xiaomi Pad 6 Pro Long Name',
+                  pairedAtEpochSecs: BigInt.zero,
+                  lastSeenEpochSecs: BigInt.zero,
+                ),
+              ],
+              discoveredReceivers: const [],
+              preferredPeerPubkey: 'pk-pad',
+              onTogglePreferredPeer: (_) {},
+              onRevokeTrustedPeer: (_) {},
+            ),
           ),
         ];
 
@@ -1086,7 +1105,6 @@ void main() {
                   onBufferPresetChanged: (_) {},
                   onAdaptiveJitterChanged: (_) {},
                   onToggleReceiver: () {},
-                  onRevokeTrustedPeer: (_) {},
                   onSelectDevice: (_, _) {},
                   onRefreshDiscovery: () {},
                   onToggleSender: () {},
@@ -1105,7 +1123,7 @@ void main() {
         expect(find.text('接收附近设备发来的声音并在本机播放'), findsOneWidget);
         expect(find.text('USB 已就绪 · Xiaomi Pad 6 Pro'), findsOneWidget);
         expect(find.text('缓冲'), findsOneWidget);
-        expect(find.text('已信任设备'), findsOneWidget);
+        expect(find.text('已信任设备'), findsNothing);
         expect(find.text('链路遥测'), findsOneWidget);
 
         if (size.width >= 1920) {
@@ -1117,15 +1135,15 @@ void main() {
                 )
                 .first,
           );
-          final trustedCard = tester.getRect(
+          final telemetryCard = tester.getRect(
             find
                 .ancestor(
-                  of: find.text('已信任设备'),
+                  of: find.text('链路遥测'),
                   matching: find.byType(SectionCard),
                 )
                 .first,
           );
-          expect(trustedCard.left, greaterThan(bufferCard.right));
+          expect(telemetryCard.left, greaterThan(bufferCard.right));
         }
 
         // 2) Android send role (idle with USB available -> TransportModeSwitch + offline trusted device)
@@ -1188,7 +1206,6 @@ void main() {
                   onBufferPresetChanged: (_) {},
                   onAdaptiveJitterChanged: (_) {},
                   onToggleReceiver: () {},
-                  onRevokeTrustedPeer: (_) {},
                   onSelectDevice: (_, _) {},
                   onRefreshDiscovery: () {},
                   onToggleSender: () {},
@@ -1363,7 +1380,6 @@ void main() {
               onBufferPresetChanged: (_) {},
               onAdaptiveJitterChanged: (_) {},
               onToggleReceiver: () {},
-              onRevokeTrustedPeer: (_) {},
               onSelectDevice: (_, _) {},
               onRefreshDiscovery: () {},
               onToggleSender: () {},
@@ -1379,7 +1395,7 @@ void main() {
         );
         expect(
           find.text(
-            '还没有设备连接。可能被 Windows 防火墙拦截，可以去「诊断」一键放行，或改用 USB 连接。',
+            '还没有设备连接，可能被 Windows 防火墙拦截，可去「诊断」一键放行或改用 USB 连接',
           ),
           findsOneWidget,
         );

@@ -22,7 +22,70 @@ pub use pairing::{
 pub use receiver::ReceiverConfig;
 pub use sender::is_sender_connect_failure;
 pub use sender::{RedundancyMode, SenderCaptureMode, SenderConfig};
-pub use settings::{AppSettings, MultiDevicePolicy};
+pub use settings::{AppSettings, AudioDeviceStopMode, MultiDevicePolicy, StoredAudioDevice};
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct AutoStopNotice {
+    pub seq: u64,
+    pub reason: String,
+    pub device_name: String,
+}
+
+pub struct WatchableAudioEndpoint {
+    pub device_id: String,
+    pub name: String,
+    pub state: String,
+    pub is_default: bool,
+    pub is_headphone_hint: bool,
+}
+
+fn should_stop_on_audio_event(
+    enabled: bool,
+    mode: AudioDeviceStopMode,
+    devices: &[StoredAudioDevice],
+    device_id: &str,
+    device_name: &str,
+    became_default: bool,
+    became_active: bool,
+) -> Option<String> {
+    if !enabled || !(became_default || mode == AudioDeviceStopMode::Any && became_active) {
+        return None;
+    }
+    let stored = devices.iter().find(|d| d.device_id == device_id)?;
+    Some(
+        [device_name.trim(), stored.name.trim()]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or("指定播放设备")
+            .to_owned(),
+    )
+}
+
+type ActiveDevice = (String, String, bool);
+
+fn matching_active_audio_device(
+    enabled: bool,
+    mode: AudioDeviceStopMode,
+    devices: &[StoredAudioDevice],
+    active: &[ActiveDevice],
+) -> Option<(String, bool)> {
+    if !enabled || devices.is_empty() {
+        return None;
+    }
+    let mut first = None;
+    for (id, name, is_default) in active {
+        if let Some(name) =
+            should_stop_on_audio_event(enabled, mode, devices, id, name, *is_default, true)
+        {
+            if *is_default {
+                return Some((name, true));
+            }
+            first.get_or_insert((name, false));
+        }
+    }
+    first
+}
+
 pub use trust::TrustedPeer;
 pub use usb::{probe_usb_reverse_at, UsbDevice, USB_REVERSE_DEVICE_PORT};
 
@@ -115,6 +178,8 @@ pub struct EngineSnapshot {
     pub last_paired_peer: Option<PairedPeerNotice>,
     pub adaptive_jitter_enabled: bool,
     pub multi_device_policy: String,
+    pub stop_on_audio_device_enabled: bool,
+    pub last_auto_stop: Option<AutoStopNotice>,
     pub adaptive_target_ms: f64,
     pub screen_off: bool,
     pub redundancy_mode: String,
@@ -185,6 +250,8 @@ impl Default for EngineSnapshot {
             last_paired_peer: None,
             adaptive_jitter_enabled: true,
             multi_device_policy: MultiDevicePolicy::default().as_str().into(),
+            stop_on_audio_device_enabled: false,
+            last_auto_stop: None,
             adaptive_target_ms: 0.0,
             screen_off: false,
             redundancy_mode: RedundancyMode::default().as_str().into(),
@@ -259,6 +326,8 @@ impl Status {
             local_fingerprint: std::mem::take(&mut self.snapshot.local_fingerprint),
             pending_pair: self.snapshot.pending_pair.take(),
             last_paired_peer: self.snapshot.last_paired_peer.take(),
+            stop_on_audio_device_enabled: self.snapshot.stop_on_audio_device_enabled,
+            last_auto_stop: self.snapshot.last_auto_stop.take(),
             adaptive_jitter_enabled: self.snapshot.adaptive_jitter_enabled,
             multi_device_policy: std::mem::take(&mut self.snapshot.multi_device_policy),
             screen_off: self.snapshot.screen_off,
@@ -339,6 +408,12 @@ pub struct Engine {
     status: Arc<RwLock<Status>>,
     trust: Arc<Mutex<TrustStore>>,
     settings: Mutex<SettingsStore>,
+    #[cfg(target_os = "windows")]
+    audio_device_watcher: Mutex<Option<driftless_platform_win::WinAudioDeviceWatcher>>,
+    #[cfg(test)]
+    fail_watcher_start: AtomicBool,
+    #[cfg(test)]
+    test_active_devices: Mutex<Option<Result<Vec<ActiveDevice>, String>>>,
     multi_device_policy: Arc<AtomicU8>,
     browser: Mutex<Option<MdnsBrowser>>,
     jitter: Arc<JitterSettings>,
@@ -402,6 +477,7 @@ impl Engine {
             snapshot: EngineSnapshot {
                 instance_id,
                 multi_device_policy: policy.as_str().into(),
+                stop_on_audio_device_enabled: settings.settings.stop_on_audio_device_enabled,
                 adaptive_jitter_enabled: adaptive,
                 ..EngineSnapshot::default()
             },
@@ -420,6 +496,12 @@ impl Engine {
             status: Arc::new(RwLock::new(status)),
             trust: Arc::new(Mutex::new(trust)),
             settings: Mutex::new(settings),
+            #[cfg(target_os = "windows")]
+            audio_device_watcher: Mutex::new(None),
+            #[cfg(test)]
+            fail_watcher_start: AtomicBool::new(false),
+            #[cfg(test)]
+            test_active_devices: Mutex::new(None),
             multi_device_policy: Arc::new(AtomicU8::new(policy.to_u8())),
             browser: Mutex::new(None),
             jitter: Arc::new(JitterSettings {
@@ -468,9 +550,14 @@ impl Engine {
         let mut settings = self.settings.lock().unwrap();
         let mut loaded = SettingsStore::default();
         loaded.load_from_dir(dir.clone())?;
+        self.sync_audio_device_watcher(&loaded.settings)?;
         let mut trust = self.trust.lock().unwrap();
         let previous_pubkey = trust.local_pubkey_b64();
-        trust.configure_storage(dir, device_name)?;
+        if let Err(error) = trust.configure_storage(dir, device_name) {
+            drop(trust);
+            self.finish_settings_change(settings);
+            return Err(error);
+        }
         *settings = loaded;
         self.apply_settings(&settings.settings, &mut trust, true);
         let pubkey = trust.local_pubkey_b64();
@@ -481,6 +568,8 @@ impl Engine {
                 *browser = MdnsBrowser::start(pubkey).ok();
             }
         }
+        drop(trust);
+        self.finish_settings_change(settings);
         Ok(())
     }
 
@@ -489,10 +578,20 @@ impl Engine {
     }
 
     pub fn save_settings(&self, next: AppSettings) -> io::Result<()> {
-        let mut settings = self.settings.lock().unwrap();
-        Self::persist_settings(&mut settings, next)?;
-        self.apply_settings(&settings.settings, &mut self.trust.lock().unwrap(), true);
-        Ok(())
+        self.change_settings(|settings| *settings = next, true)
+    }
+
+    pub fn save_general_settings(&self, mut next: AppSettings) -> io::Result<()> {
+        // Merge under the settings lock so a stale UI cannot undo a tray action.
+        self.change_settings(
+            |settings| {
+                next.stop_on_audio_device_enabled = settings.stop_on_audio_device_enabled;
+                next.stop_on_audio_device_mode = settings.stop_on_audio_device_mode;
+                next.stop_on_audio_devices = std::mem::take(&mut settings.stop_on_audio_devices);
+                *settings = next;
+            },
+            true,
+        )
     }
 
     pub fn set_preferred_peer(&self, pubkey_b64: Option<String>) -> io::Result<()> {
@@ -542,12 +641,56 @@ impl Engine {
     }
 
     fn update_settings(&self, update: impl FnOnce(&mut AppSettings)) -> io::Result<()> {
+        self.change_settings(update, false)
+    }
+
+    fn change_settings(
+        &self,
+        update: impl FnOnce(&mut AppSettings),
+        apply_adaptive: bool,
+    ) -> io::Result<()> {
         let mut settings = self.settings.lock().unwrap();
         let mut next = settings.settings.clone();
         update(&mut next);
-        Self::persist_settings(&mut settings, next)?;
-        self.apply_settings(&settings.settings, &mut self.trust.lock().unwrap(), false);
-        Ok(())
+        let check_active = next.stop_on_audio_device_enabled
+            && (!settings.settings.stop_on_audio_device_enabled
+                || next.stop_on_audio_device_mode != settings.settings.stop_on_audio_device_mode
+                || next.stop_on_audio_devices != settings.settings.stop_on_audio_devices);
+        // Register before publishing or persisting anything. A failed start
+        // leaves the file, settings, snapshot and tray at the previous value.
+        self.sync_audio_device_watcher(&next)?;
+        let result = (|| {
+            let matched = if check_active {
+                self.check_audio_device_rule(&next)?
+            } else {
+                None
+            };
+            Self::persist_settings(&mut settings, next)?;
+            self.apply_settings(
+                &settings.settings,
+                &mut self.trust.lock().unwrap(),
+                apply_adaptive,
+            );
+            if let Some((name, is_default)) = matched {
+                self.stop_sender_for_audio_device(name, is_default);
+            }
+            Ok(())
+        })();
+        self.finish_settings_change(settings);
+        result
+    }
+
+    fn finish_settings_change(&self, settings: std::sync::MutexGuard<'_, SettingsStore>) {
+        // The watcher callback reads settings. Detach under the lock, join outside it.
+        #[cfg(target_os = "windows")]
+        let retired = if !settings.settings.stop_on_audio_device_enabled {
+            self.audio_device_watcher.lock().unwrap().take()
+        } else {
+            None
+        };
+        drop(settings);
+        #[cfg(target_os = "windows")]
+        drop(retired);
     }
 
     fn apply_settings(&self, settings: &AppSettings, trust: &mut TrustStore, apply_adaptive: bool) {
@@ -557,7 +700,9 @@ impl Engine {
         #[cfg(target_os = "windows")]
         if let Some(tray) = &status.tray {
             tray.set_close_to_tray(settings.close_to_tray);
+            tray.set_auto_stop_checked(settings.stop_on_audio_device_enabled);
         }
+        status.snapshot.stop_on_audio_device_enabled = settings.stop_on_audio_device_enabled;
         let policy = settings.multi_device_policy;
         self.multi_device_policy
             .store(policy.to_u8(), Ordering::Release);
@@ -678,6 +823,12 @@ impl Engine {
             if status.tray.is_none() {
                 status.tray = Some(
                     WinTrayHandle::start(tray_tooltip(status.snapshot.state), |action| {
+                        if action == WinTrayAction::ToggleAutoStopOnAudioDevice {
+                            let _ = Engine::global().update_settings(|settings| {
+                                settings.stop_on_audio_device_enabled =
+                                    !settings.stop_on_audio_device_enabled;
+                            });
+                        }
                         if matches!(
                             action,
                             WinTrayAction::StopStreaming | WinTrayAction::QuitApp
@@ -690,9 +841,170 @@ impl Engine {
             }
             if let Some(tray) = &status.tray {
                 tray.set_close_to_tray(settings.settings.close_to_tray);
+                tray.set_auto_stop_checked(settings.settings.stop_on_audio_device_enabled);
             }
         }
         Ok(())
+    }
+
+    pub fn set_stop_on_audio_device_enabled(&self, enabled: bool) -> io::Result<()> {
+        self.update_settings(|s| s.stop_on_audio_device_enabled = enabled)
+    }
+
+    pub fn set_stop_on_audio_device_mode(&self, mode: AudioDeviceStopMode) -> io::Result<()> {
+        self.update_settings(|s| s.stop_on_audio_device_mode = mode)
+    }
+
+    pub fn set_stop_on_audio_devices(&self, devices: Vec<StoredAudioDevice>) -> io::Result<()> {
+        self.update_settings(|s| s.stop_on_audio_devices = devices)
+    }
+
+    pub fn list_watchable_render_endpoints(&self) -> Result<Vec<WatchableAudioEndpoint>, String> {
+        #[cfg(target_os = "windows")]
+        {
+            Ok(
+                driftless_platform_win::enumerate_watchable_render_endpoints()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .map(|d| WatchableAudioEndpoint {
+                        device_id: d.device_id,
+                        name: d.name,
+                        state: d.state,
+                        is_default: d.is_default,
+                        is_headphone_hint: d.is_headphone_hint,
+                    })
+                    .collect(),
+            )
+        }
+        #[cfg(not(target_os = "windows"))]
+        Ok(Vec::new())
+    }
+
+    fn active_devices_for_rule(&self) -> io::Result<Vec<ActiveDevice>> {
+        #[cfg(test)]
+        if let Some(devices) = self.test_active_devices.lock().unwrap().clone() {
+            return devices.map_err(io::Error::other);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let watcher = self.audio_device_watcher.lock().unwrap();
+            let devices = if let Some(watcher) = watcher.as_ref() {
+                watcher.try_active_endpoints()
+            } else {
+                // Synchronous Flutter preflight may be running in an STA.
+                std::thread::Builder::new()
+                    .name("win-audio-active".into())
+                    .spawn(driftless_platform_win::current_active_render_endpoints)?
+                    .join()
+                    .map_err(|_| io::Error::other("播放设备枚举线程异常退出"))?
+            }
+            .map_err(io::Error::other)?;
+            Ok(devices
+                .into_iter()
+                .map(|d| (d.device_id, d.name, d.is_default))
+                .collect())
+        }
+        #[cfg(not(target_os = "windows"))]
+        Ok(Vec::new())
+    }
+
+    fn check_audio_device_rule(
+        &self,
+        settings: &AppSettings,
+    ) -> io::Result<Option<(String, bool)>> {
+        if !settings.stop_on_audio_device_enabled || settings.stop_on_audio_devices.is_empty() {
+            return Ok(None);
+        }
+        let active = self.active_devices_for_rule().map_err(|error| {
+            io::Error::other(format!("无法读取当前播放设备，已暂停发送：{error}"))
+        })?;
+        Ok(matching_active_audio_device(
+            settings.stop_on_audio_device_enabled,
+            settings.stop_on_audio_device_mode,
+            &settings.stop_on_audio_devices,
+            &active,
+        ))
+    }
+
+    pub fn check_auto_stop_audio_device(&self) -> Result<Option<String>, String> {
+        self.check_audio_device_rule(&self.settings.lock().unwrap().settings)
+            .map(|matched| matched.map(|(name, _)| name))
+            .map_err(|error| error.to_string())
+    }
+
+    // Called under the settings lock. Disabled watchers are detached only at commit.
+    fn sync_audio_device_watcher(&self, settings: &AppSettings) -> io::Result<()> {
+        if !settings.stop_on_audio_device_enabled {
+            return Ok(());
+        }
+        #[cfg(test)]
+        {
+            if self.fail_watcher_start.load(Ordering::Relaxed) {
+                return Err(io::Error::other("injected watcher startup failure"));
+            }
+            if self.test_active_devices.lock().unwrap().is_some() {
+                return Ok(());
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut watcher = self.audio_device_watcher.lock().unwrap();
+            if watcher.is_none() {
+                *watcher = Some(
+                    driftless_platform_win::WinAudioDeviceWatcher::start(|event| {
+                        Engine::global().handle_audio_device_event(event);
+                    })
+                    .map_err(|e| io::Error::other(format!("无法启动播放设备监听：{e}")))?,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    fn handle_audio_device_event(&self, event: driftless_platform_win::WinAudioDeviceEvent) {
+        let store = self.settings.lock().unwrap();
+        let settings = &store.settings;
+        if let Some(name) = should_stop_on_audio_event(
+            settings.stop_on_audio_device_enabled,
+            settings.stop_on_audio_device_mode,
+            &settings.stop_on_audio_devices,
+            &event.device_id,
+            &event.device_name,
+            event.became_default,
+            event.became_active,
+        ) {
+            self.stop_sender_for_audio_device(name, event.became_default);
+        }
+    }
+
+    fn stop_sender_for_audio_device(&self, device_name: String, became_default: bool) {
+        let mut worker = self.worker.lock().unwrap();
+        if !matches!(worker.as_ref(), Some(EngineWorker::Sender(sender)) if !sender.is_finished()) {
+            return;
+        }
+        let result = worker.take().unwrap().stop();
+        let mut status = self.status.write().unwrap();
+        if let Err(error) = result {
+            status.socket_error(&error);
+            return;
+        }
+        status.reset(EngineState::Idle, "Idle");
+        let seq = status
+            .snapshot
+            .last_auto_stop
+            .as_ref()
+            .map_or(1, |n| n.seq + 1);
+        let change = if became_default {
+            "已设为默认输出"
+        } else {
+            "已连接"
+        };
+        status.snapshot.last_auto_stop = Some(AutoStopNotice {
+            seq,
+            reason: format!("检测到「{device_name}」{change}，已自动停止发送"),
+            device_name,
+        });
     }
 
     pub fn udp_report(&self) -> JitterReport {
@@ -725,12 +1037,22 @@ impl Engine {
             }
         }
         let (ready, stop_flag) = {
+            // Serialize admission with rule edits and device events until the
+            // sender is installed, then release both locks before waiting.
+            let settings = self.settings.lock().unwrap();
+            self.sync_audio_device_watcher(&settings.settings)?;
             let mut worker = self.worker.lock().unwrap();
             Self::prepare_start(&mut worker)?;
             self.status
                 .write()
                 .unwrap()
                 .reset(EngineState::Idle, "Idle");
+            if let Some((name, _)) = self.check_audio_device_rule(&settings.settings)? {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("「{name}」已连接，已阻止发送；如需同时出声，请先关闭「连入耳机时自动断开」"),
+                ));
+            }
             let (sender, ready) =
                 sender::start(config, Arc::clone(&self.status), Arc::clone(&self.trust))
                     .inspect_err(|error| self.status.write().unwrap().socket_error(error))?;
@@ -891,6 +1213,8 @@ impl Engine {
         {
             let tray = self.status.write().unwrap().tray.take();
             drop(tray);
+            let watcher = self.audio_device_watcher.lock().unwrap().take();
+            drop(watcher);
         }
     }
 
@@ -969,6 +1293,204 @@ mod streaming_tests {
                 + snapshot.lat_resampler_ms
                 + snapshot.lat_output_ms
         );
+    }
+
+    #[test]
+    fn audio_event_requires_selected_device_and_matching_transition() {
+        use AudioDeviceStopMode::{Any, DefaultOnly};
+        let devices = [
+            StoredAudioDevice {
+                device_id: "a".into(),
+                name: "Saved".into(),
+            },
+            StoredAudioDevice {
+                device_id: "b".into(),
+                name: " ".into(),
+            },
+        ];
+        let check = |enabled, mode, id, name, default, active| {
+            should_stop_on_audio_event(enabled, mode, &devices, id, name, default, active)
+        };
+        assert_eq!(check(false, Any, "a", "", true, true), None);
+        assert_eq!(check(true, Any, "x", "Saved", true, true), None);
+        assert_eq!(check(true, Any, "a", "", false, false), None);
+        assert_eq!(check(true, DefaultOnly, "a", "", false, true), None);
+        assert_eq!(
+            check(true, DefaultOnly, "a", "New", true, false).as_deref(),
+            Some("New")
+        );
+        assert_eq!(
+            check(true, Any, "a", " ", false, true).as_deref(),
+            Some("Saved")
+        );
+        assert_eq!(
+            check(true, Any, "b", "", true, false).as_deref(),
+            Some("指定播放设备")
+        );
+    }
+
+    #[test]
+    fn active_audio_device_prefers_default_and_falls_back_to_saved_names() {
+        use AudioDeviceStopMode::{Any, DefaultOnly};
+        let devices = [
+            StoredAudioDevice {
+                device_id: "a".into(),
+                name: "Saved".into(),
+            },
+            StoredAudioDevice {
+                device_id: "b".into(),
+                name: " ".into(),
+            },
+        ];
+        let active = [
+            ("a".into(), " ".into(), false),
+            ("b".into(), "Live".into(), true),
+        ];
+        let check = |enabled, mode, count| {
+            matching_active_audio_device(enabled, mode, &devices, &active[..count])
+        };
+        assert_eq!(check(false, Any, 2), None);
+        assert_eq!(matching_active_audio_device(true, Any, &[], &active), None);
+        assert_eq!(check(true, DefaultOnly, 1), None);
+        assert_eq!(check(true, Any, 1), Some(("Saved".into(), false)));
+        for mode in [Any, DefaultOnly] {
+            assert_eq!(check(true, mode, 2), Some(("Live".into(), true)));
+        }
+        assert_eq!(
+            matching_active_audio_device(true, Any, &devices, &[("b".into(), "".into(), false)]),
+            Some(("指定播放设备".into(), false))
+        );
+    }
+
+    #[test]
+    fn failed_watcher_registration_never_commits_rule_or_general_settings() {
+        let engine = Engine::new(1);
+        let dir = TempDir(std::env::temp_dir().join(format!(
+            "driftless-watcher-{}-{}",
+            std::process::id(),
+            engine.snapshot().local_fingerprint,
+        )));
+        engine.configure_storage(dir.0.clone(), None).unwrap();
+        engine.set_device_name("Desktop".into()).unwrap();
+        let previous = engine.settings();
+        let path = dir.0.join("settings.json");
+        let bytes = std::fs::read(&path).unwrap();
+        engine.fail_watcher_start.store(true, Ordering::Relaxed);
+        assert!(engine.set_stop_on_audio_device_enabled(true).is_err());
+        assert_eq!(engine.settings(), previous);
+        assert!(!engine.snapshot().stop_on_audio_device_enabled);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let mut next = previous.clone();
+        next.stop_on_audio_device_enabled = true;
+        next.device_name = "Changed".into();
+        assert!(engine.save_settings(next).is_err());
+        assert_eq!(engine.settings(), previous);
+        assert_eq!(engine.snapshot().local_device_name, "Desktop");
+        assert!(!engine.snapshot().stop_on_audio_device_enabled);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn sender_admission_preserves_tray_rule_and_reports_enumeration_errors() {
+        let engine = Engine::new(1);
+        let mut stale = engine.settings();
+        stale.theme_mode = "dark".into();
+        *engine.test_active_devices.lock().unwrap() =
+            Some(Ok(vec![("a".into(), "Headset".into(), false)]));
+        engine
+            .set_stop_on_audio_devices(vec![StoredAudioDevice {
+                device_id: "a".into(),
+                name: "Saved".into(),
+            }])
+            .unwrap();
+        engine
+            .set_stop_on_audio_device_mode(AudioDeviceStopMode::DefaultOnly)
+            .unwrap();
+        engine.set_stop_on_audio_device_enabled(true).unwrap();
+        engine.save_general_settings(stale).unwrap();
+        assert_eq!(engine.settings().theme_mode, "dark");
+        assert!(engine.snapshot().stop_on_audio_device_enabled);
+        assert_eq!(engine.check_auto_stop_audio_device(), Ok(None));
+        *engine.test_active_devices.lock().unwrap() =
+            Some(Ok(vec![("a".into(), "Headset".into(), true)]));
+        assert_eq!(
+            engine.check_auto_stop_audio_device(),
+            Ok(Some("Headset".into()))
+        );
+        let tone = || {
+            test_tone(
+                (Ipv4Addr::LOCALHOST, 19480).into(),
+                None,
+                RedundancyMode::Off,
+            )
+        };
+        for transport in [MediaTransport::Udp, MediaTransport::TcpFramed] {
+            let mut config = tone();
+            config.media_transport = transport;
+            let error = engine.start_audio_sender(config).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            assert!(error.to_string().contains("Headset"));
+            assert_eq!(engine.snapshot().state, EngineState::Idle);
+            assert!(engine.snapshot().last_error.is_none());
+            assert!(engine.worker.lock().unwrap().is_none());
+        }
+        *engine.test_active_devices.lock().unwrap() = Some(Err("COM failed".into()));
+        let error = engine.check_auto_stop_audio_device().unwrap_err();
+        assert!(error.contains("COM failed"));
+        assert_eq!(
+            engine.start_audio_sender(tone()).unwrap_err().to_string(),
+            error
+        );
+        assert_eq!(engine.snapshot().state, EngineState::Idle);
+        engine.set_stop_on_audio_devices(Vec::new()).unwrap();
+        assert_eq!(engine.check_auto_stop_audio_device(), Ok(None));
+    }
+
+    #[test]
+    fn audio_device_stops_only_sender_and_preserves_notice_across_restarts() {
+        let receiver = Engine::new(1);
+        let sender = Engine::new(2);
+        let address = start_headless(&receiver, 48_000, false);
+        let tone = || test_tone(address, None, RedundancyMode::Off);
+        start_and_confirm(&receiver, &sender, tone()).unwrap();
+        for seq in 1..=2 {
+            if seq == 2 {
+                sender.start_audio_sender(tone()).unwrap();
+            }
+            wait_for(&receiver, |s| s.state == EngineState::ReceivingStreaming);
+            for engine in [&sender, &receiver] {
+                *engine.test_active_devices.lock().unwrap() =
+                    Some(Ok(vec![("a".into(), "Headset".into(), seq == 2)]));
+                engine
+                    .set_stop_on_audio_devices(vec![StoredAudioDevice {
+                        device_id: "a".into(),
+                        name: "Saved".into(),
+                    }])
+                    .unwrap();
+            }
+            assert_eq!(sender.snapshot().state, EngineState::Sending);
+            let enforce = |engine: &Engine| {
+                engine.set_stop_on_audio_device_enabled(true).unwrap();
+                engine.set_stop_on_audio_device_enabled(false).unwrap();
+            };
+            enforce(&receiver);
+            assert_eq!(receiver.snapshot().state, EngineState::ReceivingStreaming);
+            assert!(receiver.snapshot().last_auto_stop.is_none());
+            enforce(&sender);
+            let snapshot = sender.snapshot();
+            assert_eq!(snapshot.state, EngineState::Idle);
+            assert_eq!(snapshot.last_error, None);
+            let notice = snapshot.last_auto_stop.unwrap();
+            assert_eq!(notice.seq, seq);
+            assert_eq!(notice.device_name, "Headset");
+            assert!(notice.reason.contains(if seq == 2 {
+                "已设为默认输出"
+            } else {
+                "已连接"
+            }));
+            wait_for(&receiver, |s| s.state == EngineState::ReceivingWaiting);
+        }
+        receiver.stop().unwrap();
     }
 
     #[test]
@@ -1903,6 +2425,23 @@ mod streaming_tests {
         assert_eq!(received.state, EngineState::ReceivingWaiting);
         assert!(received.pending_pair.is_none());
         assert_eq!(received.packets_received, 0);
+    }
+
+    #[test]
+    fn usb_fallback_rejects_a_different_trusted_receiver() {
+        let receiver = Engine::new(1);
+        let sender = Engine::new(2);
+        let lan_peer = Engine::new(3);
+        trust_sender(&receiver, &sender);
+        trust_sender(&sender, &receiver);
+        let address = start_headless(&receiver, 48_000, false);
+        let lan_key = lan_peer.trust.lock().unwrap().local_pubkey_b64();
+        let mut config = test_tone(address, Some(lan_key), RedundancyMode::Off);
+        config.media_transport = MediaTransport::TcpFramed;
+        let error = sender.start_audio_sender(config).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(error.to_string().contains("身份公钥不匹配"));
+        assert_eq!(receiver.snapshot().packets_received, 0);
     }
 
     #[test]

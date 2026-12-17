@@ -21,12 +21,14 @@ const UPDATE_TOOLTIP: u32 = WM_APP + 2;
 const SHOW_WINDOW: usize = 1;
 const STOP_STREAMING: usize = 2;
 const QUIT_APP: usize = 3;
+const TOGGLE_AUTO_STOP: usize = 4;
 const CLOSE_TO_TRAY_PROP: PCWSTR = w!("DriftlessCloseToTray");
 
 struct Shared {
     tooltip: String,
     hwnd: Option<isize>,
     quitting: bool,
+    auto_stop_checked: bool,
 }
 
 fn lock_shared(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -55,6 +57,7 @@ impl WinTrayHandle {
             tooltip: initial_tooltip.to_owned(),
             hwnd: None,
             quitting: false,
+            auto_stop_checked: false,
         }));
         let thread_shared = Arc::clone(&shared);
         let (ready, started) = mpsc::sync_channel(1);
@@ -80,6 +83,10 @@ impl WinTrayHandle {
                 Err(error)
             }
         }
+    }
+
+    pub fn set_auto_stop_checked(&self, enabled: bool) {
+        lock_shared(&self.shared).auto_stop_checked = enabled;
     }
 
     pub fn set_tooltip(&self, tooltip: &str) {
@@ -325,7 +332,8 @@ unsafe extern "system" fn tray_window_proc(
                 TRAY_EVENT => match lparam.0 as u32 {
                     WM_LBUTTONUP | WM_LBUTTONDBLCLK => state.dispatch(WinTrayAction::ShowWindow),
                     WM_RBUTTONUP | WM_CONTEXTMENU => {
-                        if let Some(action) = popup_action(hwnd) {
+                        let checked = lock_shared(&state.shared).auto_stop_checked;
+                        if let Some(action) = popup_action(hwnd, checked) {
                             state.dispatch(action);
                         }
                     }
@@ -356,7 +364,7 @@ unsafe extern "system" fn tray_window_proc(
     }
 }
 
-fn popup_action(hwnd: HWND) -> Option<WinTrayAction> {
+fn popup_action(hwnd: HWND, checked: bool) -> Option<WinTrayAction> {
     unsafe {
         let mut cursor = POINT::default();
         GetCursorPos(&mut cursor).ok()?;
@@ -364,6 +372,13 @@ fn popup_action(hwnd: HWND) -> Option<WinTrayAction> {
         let command = (|| {
             AppendMenuW(menu, MF_STRING, SHOW_WINDOW, w!("显示 Driftless")).ok()?;
             AppendMenuW(menu, MF_STRING, STOP_STREAMING, w!("停止推流")).ok()?;
+            AppendMenuW(
+                menu,
+                MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED },
+                TOGGLE_AUTO_STOP,
+                w!("连入耳机时自动断开"),
+            )
+            .ok()?;
             AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()).ok()?;
             AppendMenuW(menu, MF_STRING, QUIT_APP, w!("退出")).ok()?;
             let _ = SetForegroundWindow(hwnd);
@@ -383,6 +398,7 @@ fn popup_action(hwnd: HWND) -> Option<WinTrayAction> {
         match command? {
             SHOW_WINDOW => Some(WinTrayAction::ShowWindow),
             STOP_STREAMING => Some(WinTrayAction::StopStreaming),
+            TOGGLE_AUTO_STOP => Some(WinTrayAction::ToggleAutoStopOnAudioDevice),
             QUIT_APP => Some(WinTrayAction::QuitApp),
             _ => None,
         }

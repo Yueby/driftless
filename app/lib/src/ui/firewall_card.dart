@@ -189,7 +189,7 @@ class FirewallController extends ChangeNotifier {
           }
           _notice = FirewallNotice(
             message: _status?.verdict == 'ok'
-                ? '已移除 Driftless 添加的规则；系统里仍有其他放行本程序的规则（例如首次运行时 Windows 弹窗里点了“允许”），所以仍显示已放行'
+                ? '已移除 Driftless 规则；系统中仍有其他放行规则，因此仍显示已放行'
                 : '已移除 Driftless 放行规则',
             tone: NoticeTone.success,
           );
@@ -351,7 +351,7 @@ class _FirewallCardState extends State<FirewallCard> {
     return switch (status.verdict) {
       'ok' => '已放行，附近设备可以连接到本机',
       'no_allow_for_profile' => '当前网络（$profileText）没有放行 Driftless，附近设备可能连不上',
-      'blocked' => 'Driftless 被防火墙明确拦截，附近设备无法通过 Wi-Fi 连接',
+      'blocked' => 'Driftless 被防火墙明确拦截，附近设备无法通过局域网连接',
       'policy_managed' => '防火墙由组织策略管理，无法在这里修改',
       'off' => '防火墙已关闭，不会拦截',
       'unknown' => '无法判断（可能使用第三方防火墙），连接不上时请手动放行 Driftless',
@@ -369,13 +369,13 @@ class _FirewallCardState extends State<FirewallCard> {
     }
     return switch (status?.verdict) {
       'no_allow_for_profile' =>
-        '点击后将弹出一次系统权限确认，仅为局域网（专用/公用）放行 Driftless。USB 有线连接不受影响。',
+        '点击后将弹出系统权限确认，仅为局域网放行 Driftless，USB 连接不受影响',
       'blocked' =>
-        '点击后将弹出一次系统权限确认，移除拦截规则并仅为局域网放行 Driftless。USB 有线连接不受影响。',
+        '点击后将弹出系统权限确认，移除拦截规则并为局域网放行 Driftless，USB 连接不受影响',
       'unknown' =>
-        '点击后将弹出一次系统权限确认，尝试添加 Windows 防火墙放行规则；也可改用 USB 有线连接。',
-      'ok' => '仅移除 Driftless 添加的入站规则，操作时会弹出一次系统权限确认。',
-      'policy_managed' => '如需通过 Wi-Fi 接收附近设备声音，请联系管理员放行 Driftless，或改用 USB 有线连接。',
+        '点击后将弹出系统权限确认，尝试添加 Windows 防火墙放行规则，也可改用 USB 连接',
+      'ok' => '仅移除 Driftless 添加的入站规则，操作时会弹出系统权限确认',
+      'policy_managed' => '如需通过局域网接收附近设备声音，请联系管理员放行 Driftless，或改用 USB 连接',
       _ => null,
     };
   }

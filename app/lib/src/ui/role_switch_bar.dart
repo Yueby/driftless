@@ -76,13 +76,10 @@ bool isRoleSwitchBlocked(
   bool cancellingPair = false,
 }) => busy || cancellingPair || snapshot.state == 'UdpProbeReceiving';
 
-/// Compact top-of-dashboard 发送 / 接收 role switch styled consistently with
-/// the dashboard's pill segmented controls.
-///
-/// Automatically locks with a clear running-role indicator and plain-language
-/// hint whenever the singleton engine has an active session or probe.
-class DashboardRoleBar extends StatelessWidget {
-  const DashboardRoleBar({
+/// Compact pill-shaped 发送 / 接收 role switcher reusable in both the desktop
+/// Dashboard AppBar and the mobile [DashboardRoleBar].
+class DashboardRoleSwitch extends StatelessWidget {
+  const DashboardRoleSwitch({
     super.key,
     required this.role,
     required this.isAndroid,
@@ -90,6 +87,7 @@ class DashboardRoleBar extends StatelessWidget {
     required this.onRoleChanged,
     this.busy = false,
     this.cancellingPair = false,
+    this.compact = false,
   });
 
   final String role;
@@ -99,11 +97,16 @@ class DashboardRoleBar extends StatelessWidget {
   final bool busy;
   final bool cancellingPair;
 
+  /// Tighter desktop AppBar sizing when integrated directly inside the top bar.
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
     final isMobile = ViewScope.isMobileOf(context);
-    final minSegmentHeight = (isAndroid || isMobile) ? 44.0 : 36.0;
+    final minSegmentHeight = compact
+        ? 34.0
+        : ((isAndroid || isMobile) ? 44.0 : 36.0);
     final locked = isEngineSessionActive(
       snapshot,
       busy: busy,
@@ -130,8 +133,10 @@ class DashboardRoleBar extends StatelessWidget {
             snapshot.state == 'ReceivingStreaming' ||
             snapshot.awaitingPairConfirmation != null);
 
-    final trackColor = SurfaceLevel.inset.colorOf(cs);
-    final roleSwitch = DecoratedBox(
+    final trackColor = compact
+        ? context.raisedSurfaceLevel.colorOf(cs)
+        : SurfaceLevel.inset.colorOf(cs);
+    return DecoratedBox(
       decoration: ShapeDecoration(
         color: trackColor,
         shape: AppShape.full.copyWith(
@@ -184,6 +189,47 @@ class DashboardRoleBar extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Compact top-of-dashboard 发送 / 接收 role switch paired with its plain-language
+/// role description (used on mobile / narrow layouts below the AppBar).
+class DashboardRoleBar extends StatelessWidget {
+  const DashboardRoleBar({
+    super.key,
+    required this.role,
+    required this.isAndroid,
+    required this.snapshot,
+    required this.onRoleChanged,
+    this.busy = false,
+    this.cancellingPair = false,
+  });
+
+  final String role;
+  final bool isAndroid;
+  final FfiEngineSnapshot snapshot;
+  final ValueChanged<String> onRoleChanged;
+  final bool busy;
+  final bool cancellingPair;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.colorScheme;
+    final blocked = isRoleSwitchBlocked(
+      snapshot,
+      busy: busy,
+      cancellingPair: cancellingPair,
+    );
+    final activeRole = role == 'receive' ? 'receive' : 'send';
+
+    final roleSwitch = DashboardRoleSwitch(
+      role: activeRole,
+      isAndroid: isAndroid,
+      snapshot: snapshot,
+      busy: busy,
+      cancellingPair: cancellingPair,
+      onRoleChanged: onRoleChanged,
     );
 
     // The hero card already shows the running state, so the text next to the

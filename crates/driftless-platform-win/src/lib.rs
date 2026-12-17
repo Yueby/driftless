@@ -65,6 +65,7 @@ pub use mute::LocalSpeakerMuteGuard;
 pub enum WinTrayAction {
     ShowWindow,
     StopStreaming,
+    ToggleAutoStopOnAudioDevice,
     QuitApp,
 }
 
@@ -77,6 +78,14 @@ pub use process::raise_adb_server_priority;
 mod qos;
 #[cfg(target_os = "windows")]
 pub use qos::WinQosFlow;
+
+#[cfg(target_os = "windows")]
+mod device_watch;
+#[cfg(target_os = "windows")]
+pub use device_watch::{
+    current_active_render_endpoints, enumerate_watchable_render_endpoints, WinActiveRenderEndpoint,
+    WinAudioDeviceEvent, WinAudioDeviceWatcher, WinWatchableEndpoint,
+};
 
 #[cfg(target_os = "windows")]
 mod tray;

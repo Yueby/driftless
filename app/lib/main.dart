@@ -17,6 +17,7 @@ import 'src/update/update_controller.dart';
 import 'src/ui/about_view.dart';
 import 'src/ui/appearance_state.dart';
 import 'src/ui/appearance_view.dart';
+import 'src/ui/audio_device_auto_stop_view.dart';
 import 'src/ui/dashboard_view.dart';
 import 'src/ui/device_merge.dart';
 import 'src/ui/diagnostics_view.dart';
@@ -26,6 +27,7 @@ import 'src/ui/glyphs.dart';
 import 'src/ui/l10n.dart';
 import 'src/ui/role_switch_bar.dart';
 import 'src/ui/settings_view.dart';
+import 'src/ui/trusted_peers_view.dart';
 import 'src/ui/update_dialog.dart';
 import 'src/ui/widgets.dart';
 import 'src/ui/window_title_bar.dart';
@@ -36,7 +38,15 @@ void main() {
   runApp(const DriftlessApp());
 }
 
-enum SettingsSubPage { appearance, diagnostics, about }
+enum SettingsSubPage {
+  appearance,
+  diagnostics,
+  about,
+  audioDeviceAutoStop,
+  trustedPeers,
+}
+
+enum _PageTransitionKind { tab, pushSubPage, popSubPage }
 
 class DriftlessApp extends StatefulWidget {
   const DriftlessApp({super.key});
@@ -178,7 +188,8 @@ class _DriftlessAppState extends State<DriftlessApp>
       theme: _lightTheme,
       darkTheme: _darkTheme,
       liquidGlass: _viewEmpty ? null : _appearance.liquidGlass,
-      bannerTopInset: bannerBarClearance + bannerTitleBarOffset,
+      bannerTopInset:
+          pageToolbarHeight + AppSpacing.sm + bannerTitleBarOffset,
       localizationsDelegates: const [
         DriftlessUiLocalizations.delegate,
         DefaultWidgetsLocalizations.delegate,
@@ -285,8 +296,11 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   final bool _isAndroid = Platform.isAndroid;
 
   // 2-tab top-level navigation: 0 = 仪表盘, 1 = 设置 (+ secondary sub-pages)
+  final _bannerHostKey = GlobalKey<BannerHostState>();
   int _tabIndex = 0;
   SettingsSubPage? _settingsSubPage;
+  bool _subPageReturnToDashboard = false;
+  _PageTransitionKind _pageTransitionKind = _PageTransitionKind.tab;
   bool _sidebarExpanded = true;
   late String _role;
   final _updates = UpdateController(
@@ -344,6 +358,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   final _settings = SettingsStore();
   bool _autoConnectSuppressed = false;
   bool _multiTrustedHintShown = false;
+  String? _autoConnectBlockedByAudioDevice;
 
   // A connect that failed only because the receiver was not listening yet is
   // retried quietly until the receiver comes up (or the wait times out).
@@ -359,6 +374,8 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   final _lastTrustedHosts = <String, String>{};
   List<FfiAudioEndpoint> _endpoints = [];
   bool _loadingEndpoints = false;
+  List<FfiWatchableAudioEndpoint> _watchableEndpoints = [];
+  bool _loadingWatchableEndpoints = false;
   List<FfiDiscoveredReceiver> _discoveredReceivers = [];
   List<FfiUsbDevice> _usbDevices = [];
   String? _activeUsbSerial;
@@ -371,6 +388,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   List<FfiTrustedPeer> _trustedPeers = [];
   String _lastObservedState = '';
   BigInt _lastPairedSeq = BigInt.zero;
+  BigInt _lastAutoStopSeq = BigInt.zero;
   BigInt? _lastPendingPairSeq;
   _PairingRequestRoute? _pairingDialogRoute;
 
@@ -447,6 +465,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     _snapshotNotifier = ValueNotifier<FfiEngineSnapshot>(getSnapshot());
     _lastObservedState = _snapshot.state;
     _lastPairedSeq = _snapshot.lastPairedPeer?.seq ?? BigInt.zero;
+    _lastAutoStopSeq = _snapshot.lastAutoStop?.seq ?? BigInt.zero;
     if (_isReceiverRunning) {
       _role = 'receive';
     } else if (_isSenderRunning || _snapshot.awaitingPairConfirmation != null) {
@@ -476,6 +495,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     _refreshTrustedPeers(notify: false);
 
     if (!_isAndroid) {
+      _settings.stopOnAudioDeviceEnabled = _snapshot.stopOnAudioDeviceEnabled;
       try {
         initWindowsTray();
       } catch (_) {}
@@ -484,6 +504,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       } catch (_) {}
       _refreshDiscoveredReceivers(notify: false);
       _refreshUsbDevices(notify: false);
+      _refreshWatchableEndpoints(notify: false);
     } else if (_role == 'send') {
       _ensureAndroidDiscoveryStarted(notify: false);
     }
@@ -536,7 +557,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     }
     if (isAudioSessionActiveForUpdate(_snapshot.state)) {
       _showBanner(
-        '发现新版本 ${_updates.release?.version}，可在 设置 → 关于 中更新',
+        '发现新版本 v${_updates.release?.version}，可在「设置 → 关于与更新」中更新',
         level: BannerLevel.info,
       );
       return;
@@ -704,6 +725,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         _streamBusy ||
         _cancellingPair ||
         _loadingEndpoints ||
+        _loadingWatchableEndpoints ||
         _audioProbeBusy ||
         reconnecting;
   }
@@ -748,6 +770,31 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     } else if (!nextSenderActive && !_streamBusy && !_cancellingPair) {
       _reverseStopRequested = false;
     }
+
+    if (!_isAndroid &&
+        next.stopOnAudioDeviceEnabled != _settings.stopOnAudioDeviceEnabled) {
+      _settings.stopOnAudioDeviceEnabled = next.stopOnAudioDeviceEnabled;
+      if (!next.stopOnAudioDeviceEnabled) {
+        _autoConnectBlockedByAudioDevice = null;
+      }
+      extraChanged = true;
+    }
+
+    final autoStop = next.lastAutoStop;
+    if (autoStop != null && autoStop.seq > _lastAutoStopSeq) {
+      _lastAutoStopSeq = autoStop.seq;
+      _autoConnectSuppressed = true;
+      if (_waitingTarget != null) {
+        _waitingTarget = null;
+        extraChanged = true;
+      }
+      if (_activeUsbSerial != null && !nextSenderActive) {
+        _activeUsbSerial = null;
+        extraChanged = true;
+      }
+      _showBanner(autoStop.reason, level: BannerLevel.info);
+    }
+
     if (_activeUsbSerial != null &&
         (!nextSenderActive || next.transportMode == 'udp')) {
       final target = _lastTarget;
@@ -756,7 +803,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       if (!_streamBusy && target is Usb) {
         _autoConnectSuppressed = true;
         _reportStreamError(
-          'USB 连接「${target.name}」已中断：${next.lastError ?? '请检查数据线与 USB 调试。'}',
+          'USB 连接「${target.name}」已中断：${next.lastError ?? '请检查数据线与 USB 调试'}',
           level: BannerLevel.warning,
         );
       }
@@ -772,7 +819,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       final fallback = _lanReceiverForUsb(droppedUsbSerial);
       if (fallback != null) {
         _showBanner(
-          'USB 已断开，已切换到无线连接「${fallback.name}」',
+          'USB 已断开，已切换到局域网连接「${fallback.name}」',
           level: BannerLevel.info,
         );
         unawaited(_startSender(Lan.fromReceiver(fallback)));
@@ -789,7 +836,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       final cable = _usbDeviceForLan(lastTarget);
       if (cable != null) {
         _showBanner(
-          '无线连接已中断，已切换到有线连接「${lastTarget.name}」',
+          '局域网连接已中断，已切换到 USB 连接「${lastTarget.name}」',
           level: BannerLevel.info,
         );
         unawaited(
@@ -797,6 +844,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
             Usb(
               serial: cable.serial,
               port: lastTarget.port,
+              pubkeyB64: lastTarget.pubkeyB64,
               name: _usbDeviceNames[cable.serial] ?? lastTarget.name,
             ),
           ),
@@ -832,6 +880,13 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       if (_refreshDiscoveredReceivers(notify: false)) {
         extraChanged = true;
       }
+      final autoStopActiveConfig =
+          _settings.stopOnAudioDeviceEnabled &&
+          _settings.stopOnAudioDevices.isNotEmpty;
+      if (!autoStopActiveConfig) {
+        _autoConnectBlockedByAudioDevice = null;
+      }
+      var checkedAutoStopBlock = false;
       if (_settings.autoEnterRole &&
           _role == 'send' &&
           _settings.effectiveRole(_isAndroid) == 'send' &&
@@ -857,15 +912,23 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           target ??= trustedOnline.length == 1 ? trustedOnline.first : null;
 
           if (target != null) {
-            unawaited(_startSender(Lan.fromReceiver(target)));
+            checkedAutoStopBlock = autoStopActiveConfig;
+            if (!autoStopActiveConfig || !_audioDeviceBlocksAutoConnect()) {
+              unawaited(_startSender(Lan.fromReceiver(target)));
+            }
           } else if (trustedOnline.length >= 2 && !_multiTrustedHintShown) {
             _multiTrustedHintShown = true;
             _showBanner(
-              '发现 ${trustedOnline.length} 台已信任设备，请在仪表盘选择或在设置中设为默认优先',
+              '发现 ${trustedOnline.length} 台已信任设备，请在仪表盘选择或在设置中设为优先',
               level: BannerLevel.info,
             );
           }
         }
+      }
+      if (!checkedAutoStopBlock &&
+          _autoConnectBlockedByAudioDevice != null &&
+          autoStopActiveConfig) {
+        _audioDeviceBlocksAutoConnect(notify: false);
       }
     }
 
@@ -988,7 +1051,10 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
 
   void _showBanner(String text, {BannerLevel level = BannerLevel.info}) {
     if (!mounted) return;
-    BannerHost.maybeOf(context)?.show(text, level: level);
+    (_bannerHostKey.currentState ?? BannerHost.maybeOf(context))?.show(
+      text,
+      level: level,
+    );
   }
 
   /// Displays a stream/connection error inline on the Dashboard without
@@ -1040,6 +1106,48 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     } finally {
       if (mounted) {
         setState(() => _loadingEndpoints = false);
+        _syncLoadingBar();
+      }
+    }
+  }
+
+  bool _audioDeviceBlocksAutoConnect({bool notify = true}) {
+    try {
+      final device = activeAutoStopAudioDevice();
+      if (device == null) {
+        _autoConnectBlockedByAudioDevice = null;
+        return false;
+      }
+      if (notify && _autoConnectBlockedByAudioDevice != device) {
+        _autoConnectBlockedByAudioDevice = device;
+        _showBanner('检测到「$device」已启用，已暂停自动连接', level: BannerLevel.info);
+      }
+    } catch (error) {
+      if (notify && _autoConnectBlockedByAudioDevice != error.toString()) {
+        _autoConnectBlockedByAudioDevice = error.toString();
+        _showBanner('自动连接已暂停：$error', level: BannerLevel.error);
+      }
+    }
+    return true;
+  }
+
+  Future<void> _refreshWatchableEndpoints({bool notify = true}) async {
+    if (_isAndroid || _loadingWatchableEndpoints || !mounted) return;
+    _loadingWatchableEndpoints = true;
+    if (notify && mounted) {
+      setState(() {});
+      _syncLoadingBar();
+    }
+    try {
+      final list = await listWatchableRenderEndpoints();
+      if (mounted) _watchableEndpoints = list;
+    } catch (error) {
+      if (notify && mounted) {
+        _showBanner('获取播放设备失败：$error', level: BannerLevel.error);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _loadingWatchableEndpoints = false);
         _syncLoadingBar();
       }
     }
@@ -1127,6 +1235,52 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     }
   }
 
+  void _onStopOnAudioDeviceEnabledChanged(bool enabled) {
+    final previous = _settings.stopOnAudioDeviceEnabled;
+    try {
+      setStopOnAudioDeviceEnabled(enabled: enabled);
+      setState(() => _settings.stopOnAudioDeviceEnabled = enabled);
+      if (!enabled) {
+        _autoConnectBlockedByAudioDevice = null;
+      }
+      if (enabled && !_isAndroid && _watchableEndpoints.isEmpty) {
+        _refreshWatchableEndpoints();
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _settings.stopOnAudioDeviceEnabled = previous);
+      }
+      _showBanner('更新自动断开开关失败：$error', level: BannerLevel.error);
+    }
+  }
+
+  void _onStopOnAudioDeviceModeChanged(String mode) {
+    final normalized = mode == 'default_only' ? 'default_only' : 'any';
+    try {
+      setStopOnAudioDeviceMode(mode: normalized);
+      setState(() => _settings.stopOnAudioDeviceMode = normalized);
+    } catch (error) {
+      _showBanner('更新自动断开模式失败：$error', level: BannerLevel.error);
+    }
+  }
+
+  void _onToggleStopOnAudioDevice(FfiStoredAudioDevice device) {
+    final next = List<FfiStoredAudioDevice>.of(_settings.stopOnAudioDevices);
+    final index = next.indexWhere((d) => d.deviceId == device.deviceId);
+    if (index >= 0) {
+      next.removeAt(index);
+    } else {
+      next.add(device);
+    }
+    try {
+      setStopOnAudioDevices(devices: next);
+      setState(() => _settings.stopOnAudioDevices = next);
+      if (next.isEmpty) _autoConnectBlockedByAudioDevice = null;
+    } catch (error) {
+      _showBanner('更新自动断开设备失败：$error', level: BannerLevel.error);
+    }
+  }
+
   void _onCloseToTrayChanged(bool enabled) {
     final previous = _settings.closeToTray;
     try {
@@ -1186,7 +1340,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         setState(() => _snapshotNotifier.value = next);
       }
       _showBanner(
-        trimmed.isEmpty ? '已恢复使用系统默认本机名称' : '本机名称已更新为 $trimmed',
+        trimmed.isEmpty ? '已恢复使用系统默认本机名称' : '本机名称已更新为「$trimmed」',
         level: BannerLevel.success,
       );
     } catch (error) {
@@ -1207,11 +1361,11 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       _persistSettings();
       final label = peer.name.isNotEmpty ? peer.name : peer.fingerprint;
       _showBanner(
-        nextPubkey != null ? '已将 $label 设为默认优先设备' : '已取消默认优先设备',
+        nextPubkey != null ? '已将「$label」设为优先设备' : '已取消优先设备',
         level: BannerLevel.info,
       );
     } catch (error) {
-      _showBanner('更新默认优先设备失败：$error', level: BannerLevel.error);
+      _showBanner('更新优先设备失败：$error', level: BannerLevel.error);
     }
   }
 
@@ -1234,6 +1388,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       _busyStarting = starting;
       if (!keepError) _streamError = null;
     });
+    _barNotifier.value++;
     _syncLoadingBar();
     try {
       await operation();
@@ -1246,6 +1401,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           _streamBusy = false;
           _busyStarting = false;
         });
+        _barNotifier.value++;
         _syncLoadingBar();
       }
     }
@@ -1384,7 +1540,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       }
       if (removed) {
         final label = peer.name.isNotEmpty ? peer.name : peer.fingerprint;
-        _showBanner('已移除信任设备 $label', level: BannerLevel.info);
+        _showBanner('已移除信任设备「$label」', level: BannerLevel.info);
       }
     } catch (error) {
       _showBanner('移除信任设备失败：$error', level: BannerLevel.error);
@@ -1399,6 +1555,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       setState(() => _cancellingPair = true);
       _cancelledSenderStart = true;
       _autoConnectSuppressed = true;
+      _barNotifier.value++;
       _syncLoadingBar();
       try {
         if (_isAndroid) {
@@ -1418,6 +1575,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
             _snapshotNotifier.value = getSnapshot();
             _cancellingPair = false;
           });
+          _barNotifier.value++;
           _syncLoadingBar();
         }
       }
@@ -1440,9 +1598,10 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       });
     } else if (_lastTarget case final target?) {
       _autoConnectSuppressed = false;
+      _autoConnectBlockedByAudioDevice = null;
       await _startSender(target);
     } else {
-      _reportStreamError('请在附近设备中选择目标设备。', level: BannerLevel.warning);
+      _reportStreamError('请在附近设备中选择目标设备', level: BannerLevel.warning);
     }
   }
 
@@ -1483,6 +1642,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       if (proceed != true || !mounted || _streamBusy || _cancellingPair) return;
     }
     _autoConnectSuppressed = false;
+    _autoConnectBlockedByAudioDevice = null;
     await _startSender(target);
   }
 
@@ -1492,6 +1652,28 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     if (_isReceiverRunning) {
       _reportStreamError('请先停止接收', level: BannerLevel.warning);
       return;
+    }
+    if (!_isAndroid &&
+        _settings.stopOnAudioDeviceEnabled &&
+        _settings.stopOnAudioDevices.isNotEmpty) {
+      String? blockedDevice;
+      try {
+        blockedDevice = activeAutoStopAudioDevice();
+      } catch (error) {
+        _waitingTarget = null;
+        _reportStreamError(error.toString());
+        return;
+      }
+      if (blockedDevice != null) {
+        _waitingTarget = null;
+        _streamError = null;
+        _autoConnectBlockedByAudioDevice = blockedDevice;
+        _showBanner(
+          '「$blockedDevice」已接入，已拦截发送；如需同时出声请关闭耳机自动断开',
+          level: BannerLevel.warning,
+        );
+        return;
+      }
     }
     final switching = _isSenderRunning;
     _lastTarget = target;
@@ -1558,10 +1740,11 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
             expectedPeerPubkeyB64: pubkeyB64,
             redundancyMode: _settings.redundancyMode,
           );
-        case Usb(:final serial, :final port):
+        case Usb(:final serial, :final port, :final pubkeyB64):
           await startUsbAudioSender(
             serial: serial,
             remotePort: port,
+            expectedPeerPubkeyB64: pubkeyB64,
             captureMode: _settings.captureMode,
             deviceId: deviceId,
             sampleFormat: _settings.sampleFormat,
@@ -1584,7 +1767,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         _lastTrustedHosts[key] = host;
       }
       final connection = (target is Usb || target is UsbLoopback)
-          ? '已通过 USB 有线连接'
+          ? '已通过 USB 连接'
           : '已连接';
       _showBanner('$connection「$name」并开始发送', level: BannerLevel.success);
     } catch (error) {
@@ -1661,6 +1844,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     if (!_isAndroid) {
       _refreshDiscoveredReceivers();
       _refreshUsbDevices();
+      _refreshWatchableEndpoints(notify: false);
     }
     if (_networkError == null) _showBanner('已刷新网络与本机信息');
   }
@@ -1691,7 +1875,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   Future<void> _startUdpProbe() async {
     final port = int.tryParse(_udpPort.text.trim());
     if (port == null || port < 1 || port > 65535) {
-      const msg = '请输入 1–65535 之间的有效端口。';
+      const msg = '请输入 1–65535 之间的有效端口';
       setState(() => _udpMessage = msg);
       _showBanner(msg, level: BannerLevel.warning);
       return;
@@ -1748,36 +1932,88 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   void _selectTab(int index) {
     if (_tabIndex == index) {
       if (index == 1 && _settingsSubPage != null) {
-        setState(() => _settingsSubPage = null);
+        setState(() {
+          _pageTransitionKind = _PageTransitionKind.popSubPage;
+          _settingsSubPage = null;
+          _subPageReturnToDashboard = false;
+        });
         _barNotifier.value++;
       }
       return;
     }
     setState(() {
+      _pageTransitionKind = _PageTransitionKind.tab;
       _tabIndex = index;
       if (index != 1) {
         _settingsSubPage = null;
+        _subPageReturnToDashboard = false;
       }
     });
     _barNotifier.value++;
   }
 
-  void _openSettings({SettingsSubPage? subPage}) {
+  void _openSettings({
+    SettingsSubPage? subPage,
+    bool returnToDashboard = false,
+  }) {
+    if (subPage == SettingsSubPage.audioDeviceAutoStop && !_isAndroid) {
+      _refreshWatchableEndpoints(notify: false);
+    }
     setState(() {
+      _pageTransitionKind = subPage != null
+          ? _PageTransitionKind.pushSubPage
+          : _PageTransitionKind.tab;
       _tabIndex = 1;
       _settingsSubPage = subPage;
+      _subPageReturnToDashboard = subPage != null && returnToDashboard;
     });
     _barNotifier.value++;
   }
 
   void _popSettingsSubPage() {
     if (_settingsSubPage == null) return;
-    setState(() => _settingsSubPage = null);
+    final returnToDashboard = _subPageReturnToDashboard;
+    setState(() {
+      _pageTransitionKind = _PageTransitionKind.popSubPage;
+      _settingsSubPage = null;
+      _subPageReturnToDashboard = false;
+      if (returnToDashboard) {
+        _tabIndex = 0;
+      }
+    });
     _barNotifier.value++;
   }
 
   double? get _activePageMaxWidth =>
       _tabIndex == 0 ? null : AdaptivePageScrollView.singleColumnMaxWidth;
+
+  List<Widget> _buildDashboardErrorNotices() {
+    final engineError = _snapshot.lastError?.trim();
+    final activeStreamError = _streamError?.message.trim();
+    final hasStreamError =
+        activeStreamError != null && activeStreamError.isNotEmpty;
+    final hasDistinctEngineError =
+        !_isSenderReconnecting &&
+        // While waiting for the receiver the friendly notice already explains
+        // the engine's raw "control connection closed".
+        _waitingTarget == null &&
+        engineError != null &&
+        engineError.isNotEmpty &&
+        (!hasStreamError ||
+            (activeStreamError != engineError &&
+                !activeStreamError.contains(engineError) &&
+                !engineError.contains(activeStreamError)));
+
+    return [
+      if (hasStreamError)
+        InlineErrorCard(
+          message: activeStreamError,
+          warning: _streamError?.level == BannerLevel.warning,
+          onDismiss: () => setState(() => _streamError = null),
+        ),
+      if (hasDistinctEngineError) InlineErrorCard(message: engineError),
+    ];
+  }
 
   Widget _buildActivePage(BuildContext context, {required bool isMobile}) {
     final maxWidth = _activePageMaxWidth;
@@ -1789,67 +2025,91 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       scrollKey = 'scroll_dashboard';
       pageChild = ListenableBuilder(
         listenable: _telemetry,
-        builder: (context, _) => Column(
-          key: const ValueKey('tab_dashboard'),
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: isMobile ? AppSpacing.md : AppSpacing.lg,
-          children: [
-            DashboardRoleBar(
-              role: _role,
-              isAndroid: _isAndroid,
-              snapshot: _snapshot,
-              busy: _streamBusy,
-              cancellingPair: _cancellingPair,
-              onRoleChanged: _onRoleChanged,
-            ),
-            DashboardView(
-              key: const ValueKey('dashboard'),
-              waitingForReceiver: _waitingTarget != null,
-              role: _role,
-              isAndroid: _isAndroid,
-              snapshot: _snapshot,
-              localIps: _localIps,
-              latencyHistory: _latencyHistory,
-              latencyRevision: _latencyRevision,
-              levelHistory: _levelHistory,
-              levelRevision: _levelRevision,
-              receiverPortController: _settings.receiverPort,
-              targetBufferMs: _settings.targetBufferMs,
-              adaptiveJitterEnabled: _settings.adaptiveJitter,
-              isReceiverRunning: _isReceiverRunning,
-              lastTarget: _lastTarget,
-              discoveryOrder: _discoveryOrder,
-              lastTrustedHosts: _lastTrustedHosts,
-              captureMode: _effectiveCaptureMode,
-              redundancyMode: _settings.redundancyMode,
-              isSenderRunning: _isSenderRunning,
-              discoveredReceivers: _discoveredReceivers,
-              usbDevices: _usbDevices,
-              activeUsbSerial: _activeUsbSerial,
-              usbDeviceNames: _usbDeviceNames,
-              trustedPeers: _trustedPeers,
-              preferredPeerPubkey: _settings.preferredPeerPubkey,
-              busy: _streamBusy,
-              busyStarting: _busyStarting,
-              cancellingPair: _cancellingPair,
-              onBufferPresetChanged: _onBufferPresetChanged,
-              onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
-              onToggleReceiver: _toggleReceiver,
-              onRevokeTrustedPeer: _revokeTrustedPeer,
-              onSelectDevice: _selectDevice,
-              onRefreshDiscovery: _refreshDiscovery,
-              onToggleSender: _handleSenderButton,
-              probeUsbReverse: _isAndroid ? probeUsbReverse : null,
-              onEnsureDiscovery: _isAndroid
-                  ? _ensureAndroidDiscoveryStarted
-                  : null,
-              firewallVerdict: _isAndroid ? null : _firewall?.verdict,
-              onOpenDiagnostics: _isAndroid
-                  ? null
-                  : () => _openSettings(subPage: SettingsSubPage.diagnostics),
-            ),
-          ],
-        ),
+        builder: (context, _) {
+          final errorNotices = _buildDashboardErrorNotices();
+          return Column(
+            key: const ValueKey('tab_dashboard'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: isMobile ? AppSpacing.md : AppSpacing.lg,
+            children: [
+              if (isMobile)
+                DashboardRoleBar(
+                  role: _role,
+                  isAndroid: _isAndroid,
+                  snapshot: _snapshot,
+                  busy: _streamBusy,
+                  cancellingPair: _cancellingPair,
+                  onRoleChanged: _onRoleChanged,
+                ),
+              ...errorNotices,
+              DashboardView(
+                key: const ValueKey('dashboard'),
+                waitingForReceiver: _waitingTarget != null,
+                role: _role,
+                isAndroid: _isAndroid,
+                snapshot: _snapshot,
+                localIps: _localIps,
+                latencyHistory: _latencyHistory,
+                latencyRevision: _latencyRevision,
+                levelHistory: _levelHistory,
+                levelRevision: _levelRevision,
+                receiverPortController: _settings.receiverPort,
+                targetBufferMs: _settings.targetBufferMs,
+                adaptiveJitterEnabled: _settings.adaptiveJitter,
+                isReceiverRunning: _isReceiverRunning,
+                lastTarget: _lastTarget,
+                discoveryOrder: _discoveryOrder,
+                lastTrustedHosts: _lastTrustedHosts,
+                captureMode: _effectiveCaptureMode,
+                redundancyMode: _settings.redundancyMode,
+                isSenderRunning: _isSenderRunning,
+                discoveredReceivers: _discoveredReceivers,
+                usbDevices: _usbDevices,
+                activeUsbSerial: _activeUsbSerial,
+                usbDeviceNames: _usbDeviceNames,
+                trustedPeers: _trustedPeers,
+                preferredPeerPubkey: _settings.preferredPeerPubkey,
+                busy: _streamBusy,
+                busyStarting: _busyStarting,
+                cancellingPair: _cancellingPair,
+                onBufferPresetChanged: _onBufferPresetChanged,
+                onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
+                onToggleReceiver: _toggleReceiver,
+                onSelectDevice: _selectDevice,
+                onRefreshDiscovery: _refreshDiscovery,
+                onToggleSender: _handleSenderButton,
+                probeUsbReverse: _isAndroid ? probeUsbReverse : null,
+                onEnsureDiscovery: _isAndroid
+                    ? _ensureAndroidDiscoveryStarted
+                    : null,
+                firewallVerdict: _isAndroid ? null : _firewall?.verdict,
+                onOpenDiagnostics: _isAndroid
+                    ? null
+                    : () => _openSettings(
+                        subPage: SettingsSubPage.diagnostics,
+                        returnToDashboard: true,
+                      ),
+                muteLocalOnStream: _settings.muteLocalOnStream,
+                onToggleMuteLocalOnStream: _isAndroid
+                    ? null
+                    : _onMuteLocalOnStreamChanged,
+                stopOnAudioDeviceEnabled: _settings.stopOnAudioDeviceEnabled,
+                stopOnAudioDeviceMode: _settings.stopOnAudioDeviceMode,
+                stopOnAudioDeviceCount: _settings.stopOnAudioDevices.length,
+                stopOnAudioDevices: _settings.stopOnAudioDevices,
+                onToggleStopOnAudioDevice: _isAndroid
+                    ? null
+                    : _onStopOnAudioDeviceEnabledChanged,
+                onOpenAutoStopSettings: _isAndroid
+                    ? null
+                    : () => _openSettings(
+                        subPage: SettingsSubPage.audioDeviceAutoStop,
+                        returnToDashboard: true,
+                      ),
+              ),
+            ],
+          );
+        },
       );
     } else if (_settingsSubPage == SettingsSubPage.appearance) {
       scrollKey = 'scroll_settings_appearance';
@@ -1860,6 +2120,33 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           widget.onAppearanceChanged(appearance);
           _persistSettings(appearanceOverride: appearance);
         },
+      );
+    } else if (_settingsSubPage == SettingsSubPage.audioDeviceAutoStop) {
+      scrollKey = 'scroll_settings_audio_device_auto_stop';
+      pageChild = AudioDeviceAutoStopView(
+        key: const ValueKey('sub_audio_device_auto_stop'),
+        enabled: _settings.stopOnAudioDeviceEnabled,
+        mode: _settings.stopOnAudioDeviceMode,
+        selectedDevices: _settings.stopOnAudioDevices,
+        watchableEndpoints: _watchableEndpoints,
+        loadingWatchableEndpoints: _loadingWatchableEndpoints,
+        muteLocalOnStream: _settings.muteLocalOnStream,
+        captureMode: _effectiveCaptureMode,
+        onEnabledChanged: _onStopOnAudioDeviceEnabledChanged,
+        onModeChanged: _onStopOnAudioDeviceModeChanged,
+        onToggleDevice: _onToggleStopOnAudioDevice,
+        onRefreshWatchableEndpoints: () => _refreshWatchableEndpoints(),
+      );
+    } else if (_settingsSubPage == SettingsSubPage.trustedPeers) {
+      scrollKey = 'scroll_settings_trusted_peers';
+      pageChild = TrustedPeersView(
+        key: const ValueKey('sub_trusted_peers'),
+        isAndroid: _isAndroid,
+        trustedPeers: _trustedPeers,
+        discoveredReceivers: _discoveredReceivers,
+        preferredPeerPubkey: _settings.preferredPeerPubkey,
+        onTogglePreferredPeer: _onTogglePreferredPeer,
+        onRevokeTrustedPeer: _revokeTrustedPeer,
       );
     } else if (_settingsSubPage == SettingsSubPage.about) {
       scrollKey = 'scroll_settings_about';
@@ -1901,8 +2188,8 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
         builder: (context, _) => SettingsView(
           key: const ValueKey('tab_settings'),
           isAndroid: _isAndroid,
+          activeRole: _role,
           snapshot: _snapshot,
-          localIps: _localIps,
           busy: _streamBusy,
           isReceiverRunning: _isReceiverRunning,
           isSenderRunning: _isSenderRunning,
@@ -1914,7 +2201,6 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           launchAtStartup: _settings.launchAtStartup,
           pauseOnNoisy: _settings.pauseOnNoisy,
           multiDevicePolicy: _settings.multiDevicePolicy,
-          preferredPeerPubkey: _settings.preferredPeerPubkey,
           deviceNameController: _settings.deviceNameController,
           trustedPeers: _trustedPeers,
           discoveredReceivers: _discoveredReceivers,
@@ -1928,18 +2214,26 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           endpoints: _endpoints,
           selectedDeviceId: _settings.selectedDeviceId,
           loadingEndpoints: _loadingEndpoints,
+          stopOnAudioDeviceEnabled: _settings.stopOnAudioDeviceEnabled,
+          stopOnAudioDeviceMode: _settings.stopOnAudioDeviceMode,
+          stopOnAudioDevices: _settings.stopOnAudioDevices,
           appearanceSummary: widget.appearance.summaryLabel,
           onDefaultRoleChanged: _onDefaultRoleChanged,
           onAutoEnterRoleChanged: _onAutoEnterRoleChanged,
           onAutoReconnectChanged: _onAutoReconnectChanged,
           onMuteLocalOnStreamChanged: _onMuteLocalOnStreamChanged,
+          onOpenAutoStopSettings: _isAndroid
+              ? null
+              : () => _openSettings(
+                  subPage: SettingsSubPage.audioDeviceAutoStop,
+                ),
           onCloseToTrayChanged: _onCloseToTrayChanged,
           onLaunchAtStartupChanged: _onLaunchAtStartupChanged,
           onPauseOnNoisyChanged: _onPauseOnNoisyChanged,
           onMultiDevicePolicyChanged: _onMultiDevicePolicyChanged,
           onSaveDeviceName: _onSaveDeviceName,
-          onTogglePreferredPeer: _onTogglePreferredPeer,
-          onRevokeTrustedPeer: _revokeTrustedPeer,
+          onOpenTrustedPeers: () =>
+              _openSettings(subPage: SettingsSubPage.trustedPeers),
           onReceiverPortChanged: _onReceiverPortChanged,
           onBufferPresetChanged: _onBufferPresetChanged,
           onAdaptiveJitterChanged: _onAdaptiveJitterChanged,
@@ -1947,7 +2241,6 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
             setState(() => _settings.receiverTryExclusive = v);
             _persistSettings();
           },
-          onRefreshIps: _loadNetworkDetails,
           onCaptureModeChanged: (mode) {
             setState(() => _settings.captureMode = mode);
             _persistSettings();
@@ -1973,7 +2266,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
           onOpenDiagnostics: () =>
               _openSettings(subPage: SettingsSubPage.diagnostics),
           aboutSummary: _updates.hasUpdate
-              ? 'v${_updates.current} · 有新版本 ${_updates.release?.version}'
+              ? 'v${_updates.current} · 有新版本 v${_updates.release?.version}'
               : 'v${_updates.current}',
           onOpenAbout: () => _openSettings(subPage: SettingsSubPage.about),
         ),
@@ -1988,92 +2281,44 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
     );
   }
 
-  Widget? _buildDashboardNoticeOverlay(BuildContext context) {
-    if (_tabIndex != 0) return null;
-    final engineError = _snapshot.lastError?.trim();
-    final activeStreamError = _streamError?.message.trim();
-    final hasStreamError =
-        activeStreamError != null && activeStreamError.isNotEmpty;
-    final hasDistinctEngineError =
-        !_isSenderReconnecting &&
-        // While waiting for the receiver the friendly notice already explains
-        // the engine's raw "control connection closed".
-        _waitingTarget == null &&
-        engineError != null &&
-        engineError.isNotEmpty &&
-        (!hasStreamError ||
-            (activeStreamError != engineError &&
-                !activeStreamError.contains(engineError) &&
-                !engineError.contains(activeStreamError)));
-
-    if (!hasStreamError && !hasDistinctEngineError) return null;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final topInset =
-            MediaQuery.viewPaddingOf(context).top +
-            (constraints.maxWidth >= 900 ? AppSpacing.md : bannerBarClearance);
-        return Align(
-          alignment: Alignment.topCenter,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              AppSpacing.lg,
-              topInset,
-              AppSpacing.lg,
-              0,
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 556),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                spacing: AppSpacing.sm,
-                children: [
-                  if (hasStreamError)
-                    FloatingNoticeBanner(
-                      message: activeStreamError,
-                      warning: _streamError?.level == BannerLevel.warning,
-                      onDismiss: () => setState(() => _streamError = null),
-                    ),
-                  if (hasDistinctEngineError)
-                    FloatingNoticeBanner(message: engineError),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Widget _buildAppBar(BuildContext context, {required bool isMobile}) {
     final glass = LiquidGlassScope.of(context);
     final inSubPage = _tabIndex == 1 && _settingsSubPage != null;
 
     final title = switch ((_tabIndex, _settingsSubPage)) {
-      (0, _) => dashboardRoleAppBarTitle(_role),
+      (0, _) => '仪表盘',
       (1, SettingsSubPage.appearance) => '外观与主题',
       (1, SettingsSubPage.diagnostics) => '网络与硬件诊断',
-      (1, SettingsSubPage.about) => '关于',
+      (1, SettingsSubPage.about) => '关于与更新',
+      (1, SettingsSubPage.audioDeviceAutoStop) => '连入耳机时自动断开',
+      (1, SettingsSubPage.trustedPeers) => '已信任设备',
       _ => '设置',
     };
 
-    final showRefresh =
-        _tabIndex == 0 ||
-        _settingsSubPage == null ||
-        _settingsSubPage == SettingsSubPage.diagnostics;
-
-    final refreshTooltip = _tabIndex == 0
-        ? (_role == 'receive' ? '刷新网络与局域网 IP' : '刷新网络与附近设备')
-        : '刷新网络与本机信息';
+    // Keep strictly 1 refresh per scope: Settings root, Diagnostics, and
+    // Dashboard Send already have dedicated card-level refresh buttons.
+    final showRefresh = _tabIndex == 0 && _role == 'receive';
 
     final actions = <Widget>[
+      if (!isMobile && _tabIndex == 0)
+        Center(
+          child: DashboardRoleSwitch(
+            role: _role,
+            isAndroid: _isAndroid,
+            snapshot: _snapshot,
+            busy: _streamBusy,
+            cancellingPair: _cancellingPair,
+            compact: true,
+            onRoleChanged: _onRoleChanged,
+          ),
+        ),
       if (showRefresh)
         TonalButtonTheme(
           glass: glass,
           size: TonalButtonSize.bar,
           child: ElasticPress(
             child: IconButton(
-              tooltip: refreshTooltip,
+              tooltip: '刷新局域网 IP',
               onPressed: _refreshAppBar,
               icon: const GlyphIcon(
                 DriftlessGlyphs.refresh,
@@ -2092,7 +2337,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
               size: TonalButtonSize.bar,
               child: ElasticPress(
                 child: IconButton(
-                  tooltip: '返回设置',
+                  tooltip: _subPageReturnToDashboard ? '返回仪表盘' : '返回设置',
                   onPressed: _popSettingsSubPage,
                   icon: const GlyphIcon(DriftlessGlyphs.back, size: 20),
                 ),
@@ -2114,6 +2359,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
   Widget build(BuildContext context) {
     final isMobile = ViewScope.isMobileOf(context);
     final cs = context.colorScheme;
+    final useSlideTransition = _pageTransitionKind != _PageTransitionKind.tab;
 
     final scaffold = PrismScaffold(
       bar: ScaffoldBar(
@@ -2137,41 +2383,40 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
       body: Builder(
         builder: (bodyContext) => PageTransitionSwitcher(
           duration: const Duration(milliseconds: 240),
+          reverse: _pageTransitionKind == _PageTransitionKind.popSubPage,
           layoutBuilder: (entries) => Stack(
             fit: StackFit.expand,
             alignment: Alignment.topLeft,
             children: entries,
           ),
-          transitionBuilder: (child, primary, secondary) =>
-              FadeThroughTransition(
-                animation: primary,
-                secondaryAnimation: secondary,
-                child: child,
-              ),
+          transitionBuilder: (child, primary, secondary) => useSlideTransition
+              ? _SubPageSlideTransition(
+                  animation: primary,
+                  secondaryAnimation: secondary,
+                  child: child,
+                )
+              : FadeThroughTransition(
+                  animation: primary,
+                  secondaryAnimation: secondary,
+                  child: child,
+                ),
           child: _buildActivePage(bodyContext, isMobile: isMobile),
         ),
       ),
     );
 
-    // The notice overlay reads the live snapshot (lastError, reconnecting), so
-    // only this decision re-runs on telemetry ticks; `scaffold` is passed
-    // through as a stable child and is not rebuilt.
-    final Widget scaffoldWithNotices = ListenableBuilder(
-      listenable: _snapshotNotifier,
+    // Scope transient banners strictly inside the content area (respecting the
+    // desktop sidebar width) and strictly below the 72px AppBar so they never
+    // obscure the page title or integrated Role Switch.
+    final Widget contentHost = BannerHost(
+      key: _bannerHostKey,
+      stacked: false,
+      topInset: pageToolbarHeight + AppSpacing.sm,
       child: scaffold,
-      builder: (context, scaffold) {
-        final noticeOverlay = _buildDashboardNoticeOverlay(context);
-        return noticeOverlay == null
-            ? scaffold!
-            : Stack(
-                fit: StackFit.expand,
-                children: [scaffold!, noticeOverlay],
-              );
-      },
     );
 
     final Widget shell = isMobile
-        ? scaffoldWithNotices
+        ? contentHost
         : Surface(
             color: Theme.of(context).scaffoldBackgroundColor,
             child: Row(
@@ -2194,7 +2439,7 @@ class _DriftlessHomeScreenState extends State<DriftlessHomeScreen> {
                         setState(() => _sidebarExpanded = !_sidebarExpanded),
                   ),
                 ),
-                Expanded(child: scaffoldWithNotices),
+                Expanded(child: contentHost),
               ],
             ),
           );
@@ -2255,9 +2500,58 @@ class _PairingRequestRoute extends PopupRoute<bool>
                 ),
               ],
               child: Text(
-                '${pending.host} · 校验码 ${pending.sasCode}\n允许后将信任对方。',
+                '${pending.host} · 校验码 ${pending.sasCode}\n允许后将信任对方',
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Crisp directional slide + fade transition used when entering or leaving a
+/// secondary [SettingsSubPage], while top-level tab switches keep FadeThrough.
+class _SubPageSlideTransition extends StatelessWidget {
+  const _SubPageSlideTransition({
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final Widget child;
+
+  static final _enterOffset = Tween<Offset>(
+    begin: const Offset(0.06, 0),
+    end: Offset.zero,
+  ).chain(CurveTween(curve: Easing.emphasizedDecelerate));
+  static final _exitOffset = Tween<Offset>(
+    begin: Offset.zero,
+    end: const Offset(-0.04, 0),
+  ).chain(CurveTween(curve: Easing.standard));
+  static final _enterFade = Tween<double>(
+    begin: 0.0,
+    end: 1.0,
+  ).chain(CurveTween(curve: Easing.emphasizedDecelerate));
+  static final _exitFade = Tween<double>(
+    begin: 1.0,
+    end: 0.0,
+  ).chain(CurveTween(curve: Easing.standard));
+
+  @override
+  Widget build(BuildContext context) {
+    if (context.disableAnimations) return child;
+    return SlideTransition(
+      position: secondaryAnimation.drive(_exitOffset),
+      child: FadeTransition(
+        opacity: secondaryAnimation.drive(_exitFade),
+        child: SlideTransition(
+          position: animation.drive(_enterOffset),
+          child: FadeTransition(
+            opacity: animation.drive(_enterFade),
+            child: child,
           ),
         ),
       ),

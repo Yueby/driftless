@@ -17,8 +17,8 @@ import 'widgets.dart';
 /// Unified role-driven Dashboard shared identically by Windows and Android:
 /// - Hero card: status, active peer / local address, transport, start/stop.
 /// - Two live sparkline cards: end-to-end latency and live RMS level.
-/// - Send role: nearby / trusted receiver list + primary telemetry & details.
-/// - Receive role: buffer presets, trusted devices + primary telemetry & details.
+/// - Send role: quick toggles (Windows), nearby receivers + telemetry.
+/// - Receive role: buffer presets + telemetry.
 class DashboardView extends StatefulWidget {
   const DashboardView({
     super.key,
@@ -52,7 +52,6 @@ class DashboardView extends StatefulWidget {
     required this.onBufferPresetChanged,
     required this.onAdaptiveJitterChanged,
     required this.onToggleReceiver,
-    required this.onRevokeTrustedPeer,
     required this.onSelectDevice,
     required this.onRefreshDiscovery,
     required this.onToggleSender,
@@ -62,6 +61,14 @@ class DashboardView extends StatefulWidget {
     this.firewallVerdict,
     this.onOpenDiagnostics,
     this.firewallHintDelay = const Duration(seconds: 20),
+    this.muteLocalOnStream = false,
+    this.onToggleMuteLocalOnStream,
+    this.stopOnAudioDeviceEnabled = false,
+    this.stopOnAudioDeviceMode = 'any',
+    this.stopOnAudioDeviceCount = 0,
+    this.stopOnAudioDevices = const [],
+    this.onToggleStopOnAudioDevice,
+    this.onOpenAutoStopSettings,
   });
 
   /// Active dashboard role: `'send'` or `'receive'`.
@@ -102,7 +109,6 @@ class DashboardView extends StatefulWidget {
   final ValueChanged<double> onBufferPresetChanged;
   final ValueChanged<bool> onAdaptiveJitterChanged;
   final VoidCallback onToggleReceiver;
-  final ValueChanged<FfiTrustedPeer> onRevokeTrustedPeer;
   final void Function(MergedDevice, DeviceTransportMode) onSelectDevice;
   final VoidCallback onRefreshDiscovery;
   final VoidCallback onToggleSender;
@@ -126,6 +132,17 @@ class DashboardView extends StatefulWidget {
 
   /// Delay before surfacing the Windows firewall waiting hint.
   final Duration firewallHintDelay;
+
+  /// Windows send-mode quick toggles for local mute (process_loopback) and
+  /// auto-stopping when selected audio endpoints connect or become default.
+  final bool muteLocalOnStream;
+  final ValueChanged<bool>? onToggleMuteLocalOnStream;
+  final bool stopOnAudioDeviceEnabled;
+  final String stopOnAudioDeviceMode;
+  final int stopOnAudioDeviceCount;
+  final List<FfiStoredAudioDevice> stopOnAudioDevices;
+  final ValueChanged<bool>? onToggleStopOnAudioDevice;
+  final VoidCallback? onOpenAutoStopSettings;
 
   @override
   State<DashboardView> createState() => _DashboardViewState();
@@ -376,7 +393,7 @@ class _DashboardViewState extends State<DashboardView>
     }
     return switch (widget.snapshot.state) {
       'ReceivingStreaming' when _isReceiving && widget.snapshot.playbackMuted =>
-        ('焦点静音', StatusTone.waiting),
+        ('已静音', StatusTone.waiting),
       'ReceivingStreaming' => ('接收中', StatusTone.active),
       'Sending' => ('发送中', StatusTone.active),
       'Reconnecting' => (
@@ -405,12 +422,29 @@ class _DashboardViewState extends State<DashboardView>
         _isWindowsWaiting &&
         _firewallWaitElapsed &&
         isFirewallVerdictBlocking(widget.firewallVerdict);
+    final showMuteQuickToggle =
+        !widget.isAndroid &&
+        !_isReceiving &&
+        widget.captureMode == 'process_loopback' &&
+        widget.onToggleMuteLocalOnStream != null;
+    final showAutoStopQuickToggle =
+        !widget.isAndroid &&
+        !_isReceiving &&
+        (widget.onToggleStopOnAudioDevice != null ||
+            widget.onOpenAutoStopSettings != null);
+    final showQuickBar = showMuteQuickToggle || showAutoStopQuickToggle;
+    final windowsUsbStatusCard = (!widget.isAndroid && _isReceiving)
+        ? _buildWindowsUsbStatusCard(
+            context,
+            receiving: widget.isReceiverRunning,
+          )
+        : null;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final contentWidth = constraints.maxWidth;
         final wide = contentWidth >= 900;
-        final splitLower = contentWidth >= 1120;
+        final splitLower = contentWidth >= 960;
         final ultraWide = contentWidth >= 1560;
         final sectionGap = ultraWide
             ? AppSpacing.xl
@@ -426,12 +460,6 @@ class _DashboardViewState extends State<DashboardView>
         final telemetryColumns = _isReceiving
             ? (ultraWide ? 4 : 2)
             : (ultraWide || (wide && !splitLower) ? 4 : 2);
-        final windowsUsbStatusRow = (!widget.isAndroid && _isReceiving)
-            ? _buildWindowsUsbStatusRow(
-                context,
-                receiving: widget.isReceiverRunning,
-              )
-            : null;
         final telemetryCard = _TelemetryCard(
           isReceiving: _isReceiving,
           isAndroid: widget.isAndroid,
@@ -444,7 +472,6 @@ class _DashboardViewState extends State<DashboardView>
           redundancyMode: widget.redundancyMode,
           aaudioText: _aaudioText,
           columns: telemetryColumns,
-          usbStatusRow: windowsUsbStatusRow,
         );
 
         return Column(
@@ -465,22 +492,37 @@ class _DashboardViewState extends State<DashboardView>
             else ...[
               heroCard,
               const SizedBox(height: AppSpacing.md),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: AppSpacing.md,
-                children: [
-                  Expanded(child: latencyCard),
-                  Expanded(child: levelCard),
-                ],
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppSpacing.md,
+                  children: [
+                    Expanded(child: latencyCard),
+                    Expanded(child: levelCard),
+                  ],
+                ),
               ),
             ],
             if (showBluetoothWarning) ...[
               SizedBox(height: sectionGap),
               BluetoothRouteWarningCard(routeName: btRouteName),
             ],
+            if (windowsUsbStatusCard != null) ...[
+              SizedBox(height: sectionGap),
+              windowsUsbStatusCard,
+            ],
             if (showFirewallHint) ...[
               SizedBox(height: sectionGap),
               _buildFirewallHintBox(context, minTarget: minTarget),
+            ],
+            if (showQuickBar) ...[
+              SizedBox(height: sectionGap),
+              _buildSendQuickControlBar(
+                context,
+                minTarget: minTarget,
+                showMute: showMuteQuickToggle,
+                showAutoStop: showAutoStopQuickToggle,
+              ),
             ],
             SizedBox(height: sectionGap),
             if (!_isReceiving && splitLower)
@@ -507,27 +549,12 @@ class _DashboardViewState extends State<DashboardView>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: sectionGap,
                 children: [
-                  Expanded(
-                    flex: 6,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: sectionGap,
-                      children: [_buildBufferCard(context), telemetryCard],
-                    ),
-                  ),
-                  Expanded(
-                    flex: 5,
-                    child: _buildTrustedDevicesCard(
-                      context,
-                      minTarget: minTarget,
-                    ),
-                  ),
+                  Expanded(flex: 5, child: _buildBufferCard(context)),
+                  Expanded(flex: 6, child: telemetryCard),
                 ],
               )
             else ...[
               _buildBufferCard(context),
-              const SizedBox(height: AppSpacing.md),
-              _buildTrustedDevicesCard(context, minTarget: minTarget),
               const SizedBox(height: AppSpacing.md),
               telemetryCard,
             ],
@@ -545,7 +572,7 @@ class _DashboardViewState extends State<DashboardView>
     return Semantics(
       liveRegion: true,
       child: QuietNoticeBox(
-        message: '还没有设备连接。可能被 Windows 防火墙拦截，可以去「诊断」一键放行，或改用 USB 连接。',
+        message: '还没有设备连接，可能被 Windows 防火墙拦截，可去「诊断」一键放行或改用 USB 连接',
         tone: NoticeTone.warning,
         action: widget.onOpenDiagnostics == null
             ? null
@@ -569,7 +596,7 @@ class _DashboardViewState extends State<DashboardView>
     );
   }
 
-  Widget? _buildWindowsUsbStatusRow(
+  Widget? _buildWindowsUsbStatusCard(
     BuildContext context, {
     required bool receiving,
   }) {
@@ -582,145 +609,121 @@ class _DashboardViewState extends State<DashboardView>
       return null;
     }
 
+    if (hasError && readySerials.isEmpty) {
+      return QuietNoticeBox(
+        message: 'USB 通道暂不可用：$rawError',
+        tone: NoticeTone.warning,
+      );
+    }
+
     if (readySerials.isNotEmpty) {
       final names = readySerials.map(_resolveUsbDeviceName).join('、');
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          AppSpacing.md,
-          AppSpacing.lg,
-          AppSpacing.md,
-        ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final label = Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: AppSpacing.xs + 2,
-              children: [
-                GlyphIcon(
-                  DriftlessGlyphs.usb,
-                  size: 14,
-                  color: cs.onSurfaceVariant,
-                ),
-                Text(
-                  'USB 连接',
-                  style: AppTextStyle.footnote
-                      .of(context)
-                      .copyWith(color: cs.onSurfaceVariant),
-                ),
-              ],
-            );
-            final badge = DriftlessChip(
-              label: 'USB 已就绪 · $names',
-              showDot: true,
-              tone: ChipTone.success,
-            );
-            final compact = constraints.maxWidth < 340;
-            if (compact) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      return Card(
+        inert: true,
+        radius: AppCorner.xl,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: AppSpacing.md,
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final label = Row(
                 mainAxisSize: MainAxisSize.min,
                 spacing: AppSpacing.xs + 2,
-                children: [label, badge],
-              );
-            }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              spacing: AppSpacing.md,
-              children: [
-                label,
-                const Spacer(),
-                Flexible(
-                  flex: 3,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    widthFactor: 1.0,
-                    child: badge,
+                children: [
+                  GlyphIcon(
+                    DriftlessGlyphs.usb,
+                    size: 14,
+                    color: cs.onSurfaceVariant,
                   ),
-                ),
-              ],
-            );
-          },
+                  Text(
+                    'USB 连接',
+                    style: AppTextStyle.footnote
+                        .of(context, emphasized: true)
+                        .copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ],
+              );
+              final badge = DriftlessChip(
+                label: 'USB 已就绪 · $names',
+                showDot: true,
+                tone: ChipTone.success,
+              );
+              final compact = constraints.maxWidth < 340;
+              if (compact) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: AppSpacing.xs + 2,
+                  children: [label, badge],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                spacing: AppSpacing.md,
+                children: [
+                  label,
+                  const Spacer(),
+                  Flexible(
+                    flex: 3,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      widthFactor: 1.0,
+                      child: badge,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       );
     }
 
-    if (hasError) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          AppSpacing.md,
-          AppSpacing.lg,
-          AppSpacing.md,
+    return Card(
+      inert: true,
+      radius: AppCorner.xl,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.lg,
+          vertical: AppSpacing.md,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          spacing: AppSpacing.xs + 2,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: AppSpacing.sm,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: AppSpacing.xs + 2,
-              children: [
-                GlyphIcon(DriftlessGlyphs.usb, size: 14, color: cs.warning),
-                Text(
-                  'USB 连接',
-                  style: AppTextStyle.footnote
-                      .of(context, emphasized: true)
-                      .copyWith(color: cs.onSurfaceVariant),
-                ),
-              ],
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: GlyphIcon(
+                DriftlessGlyphs.usb,
+                size: 14,
+                color: cs.onSurfaceVariant,
+              ),
             ),
-            QuietNoticeBox(
-              message: 'USB 通道暂不可用：$rawError',
-              tone: NoticeTone.warning,
+            Expanded(
+              child: Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'USB 连接',
+                    style: AppTextStyle.footnote
+                        .of(context, emphasized: true)
+                        .copyWith(color: cs.onSurfaceVariant),
+                  ),
+                  Text(
+                    '用数据线连接设备并开启 USB 调试，即可走 USB',
+                    style: AppTextStyle.footnote
+                        .of(context)
+                        .copyWith(color: cs.onSurfaceVariant, height: 1.35),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.md,
-        AppSpacing.lg,
-        AppSpacing.md,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: AppSpacing.sm,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: GlyphIcon(
-              DriftlessGlyphs.usb,
-              size: 14,
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-          Expanded(
-            child: Wrap(
-              spacing: AppSpacing.sm,
-              runSpacing: 2,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  'USB 连接',
-                  style: AppTextStyle.footnote
-                      .of(context, emphasized: true)
-                      .copyWith(color: cs.onSurfaceVariant),
-                ),
-                Text(
-                  '用数据线连接设备并开启 USB 调试，即可走 USB',
-                  style: AppTextStyle.footnote
-                      .of(context)
-                      .copyWith(color: cs.onSurfaceVariant, height: 1.35),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -746,13 +749,13 @@ class _DashboardViewState extends State<DashboardView>
             (widget.lastTarget is Usb || widget.lastTarget is UsbLoopback));
     final Widget? transportChip = usbTarget
         ? const DriftlessChip(
-            label: 'USB',
+            label: '有线',
             glyph: DriftlessGlyphs.usb,
             tone: ChipTone.accent,
           )
         : (_isStreaming && snapshot.transportMode == 'udp')
         ? const DriftlessChip(
-            label: '局域网',
+            label: '无线',
             glyph: DriftlessGlyphs.network,
             tone: ChipTone.neutral,
           )
@@ -930,6 +933,340 @@ class _DashboardViewState extends State<DashboardView>
     );
   }
 
+  Widget _buildSendQuickControlBar(
+    BuildContext context, {
+    required double minTarget,
+    required bool showMute,
+    required bool showAutoStop,
+  }) {
+    final cs = context.colorScheme;
+
+    Widget buildMuteCluster() {
+      final enabled = widget.muteLocalOnStream;
+      final iconBg = enabled
+          ? cs.primaryContainer
+          : SurfaceLevel.block.colorOf(cs);
+      final iconFg = enabled ? cs.onPrimaryContainer : cs.onSurfaceVariant;
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        spacing: AppSpacing.md,
+        children: [
+          DecoratedBox(
+            decoration: ShapeDecoration(color: iconBg, shape: AppShape.md),
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              child: GlyphIcon(
+                DriftlessGlyphs.volumeOff,
+                size: 18,
+                color: iconFg,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              spacing: 2,
+              children: [
+                Text(
+                  '本机静音',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyle.subheadline
+                      .of(context, emphasized: true)
+                      .copyWith(color: cs.onSurface),
+                ),
+                Text(
+                  enabled ? '发送期间本机不出声' : '本机与接收端同时出声',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyle.footnote
+                      .of(context)
+                      .copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            semanticLabel: '本机静音',
+            value: enabled,
+            onChanged: widget.onToggleMuteLocalOnStream,
+          ),
+        ],
+      );
+    }
+
+    Widget buildAutoStopCluster({required double availableWidth}) {
+      final devices = widget.stopOnAudioDevices;
+      final count = devices.isNotEmpty
+          ? devices.length
+          : widget.stopOnAudioDeviceCount;
+      final enabled = widget.stopOnAudioDeviceEnabled;
+      final hasDevices = count > 0;
+      final needsSelection = enabled && !hasDevices;
+
+      final String summary;
+      if (devices.isNotEmpty) {
+        final first = devices.first.name.trim().isNotEmpty
+            ? devices.first.name.trim()
+            : devices.first.deviceId;
+        summary = devices.length == 1 ? first : '$first 等 ${devices.length} 台';
+      } else {
+        summary = '$count 台设备';
+      }
+
+      final String subtitle;
+      if (!hasDevices) {
+        subtitle = '尚未选择目标耳机 · 点击右侧选择设备';
+      } else if (enabled) {
+        subtitle = widget.stopOnAudioDeviceMode == 'default_only'
+            ? '已选 $summary · 切为默认输出时自动停止并拦截发送'
+            : '已选 $summary · 接入时自动停止并拦截发送';
+      } else if (widget.muteLocalOnStream &&
+          widget.captureMode == 'process_loopback') {
+        subtitle = '已暂停 · 已开启本机静音，关闭后可与本机同时出声';
+      } else {
+        subtitle = '已暂停 · 接入耳机不会断开，可同时出声';
+      }
+
+      final (Color iconBg, Color iconFg) = switch ((hasDevices, enabled)) {
+        (true, true) => (cs.primaryContainer, cs.onPrimaryContainer),
+        (false, true) => (cs.warningContainer, cs.onWarningContainer),
+        _ => (SurfaceLevel.block.colorOf(cs), cs.onSurfaceVariant),
+      };
+
+      final iconBadge = DecoratedBox(
+        decoration: ShapeDecoration(color: iconBg, shape: AppShape.md),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          child: GlyphIcon(
+            DriftlessGlyphs.headphones,
+            size: 18,
+            color: iconFg,
+          ),
+        ),
+      );
+
+      final textBlock = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        spacing: 2,
+        children: [
+          Text(
+            '耳机自动断',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyle.subheadline
+                .of(context, emphasized: true)
+                .copyWith(color: cs.onSurface),
+          ),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyle.footnote
+                .of(context)
+                .copyWith(
+                  color: needsSelection ? cs.warning : cs.onSurfaceVariant,
+                ),
+          ),
+        ],
+      );
+
+      final actionLabel = hasDevices ? '选择设备' : '去选择';
+      final actionFill = needsSelection
+          ? cs.primaryContainer
+          : SurfaceLevel.block.colorOf(cs);
+      final actionFg = needsSelection ? cs.onPrimaryContainer : cs.onSurface;
+      final chevronColor = needsSelection
+          ? cs.onPrimaryContainer
+          : cs.onSurfaceVariant;
+
+      final Widget? selectButton = widget.onOpenAutoStopSettings == null
+          ? null
+          : ElasticPress(
+              maxGrowth: 2,
+              child: Semantics(
+                button: true,
+                label: actionLabel,
+                hint: '前往设置选择目标耳机或播放设备',
+                child: PressSurface(
+                  fill: actionFill,
+                  shape: AppShape.full,
+                  inkColor: actionFg,
+                  minimum: const BoxConstraints(minHeight: 34),
+                  tapTarget: Size(minTarget, minTarget),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.xs + 2,
+                  ),
+                  onPressed: widget.onOpenAutoStopSettings,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: AppSpacing.xs,
+                    children: [
+                      Text(
+                        actionLabel,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: AppTextStyle.footnote
+                            .of(context, emphasized: true)
+                            .copyWith(color: actionFg),
+                      ),
+                      GlyphIcon(
+                        DriftlessGlyphs.chevronRight,
+                        size: 13,
+                        color: chevronColor,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+
+      final Widget? toggleSwitch = widget.onToggleStopOnAudioDevice == null
+          ? null
+          : Switch(
+              semanticLabel: '耳机自动断',
+              value: enabled,
+              onChanged: widget.onToggleStopOnAudioDevice,
+            );
+
+      final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+      final inlineThreshold = textScale > 1.15 ? 480.0 : 400.0;
+      final inline =
+          selectButton == null ||
+          toggleSwitch == null ||
+          availableWidth >= inlineThreshold;
+
+      if (inline) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          spacing: AppSpacing.md,
+          children: [
+            iconBadge,
+            Expanded(child: textBlock),
+            ?selectButton,
+            ?toggleSwitch,
+          ],
+        );
+      }
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        spacing: AppSpacing.sm,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            spacing: AppSpacing.md,
+            children: [
+              iconBadge,
+              Expanded(child: textBlock),
+              toggleSwitch,
+            ],
+          ),
+          Align(alignment: Alignment.centerRight, child: selectButton),
+        ],
+      );
+    }
+
+    return Card(
+      inert: true,
+      radius: AppCorner.xl,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+          final splitSideBySide =
+              showMute &&
+              showAutoStop &&
+              constraints.maxWidth >= (textScale > 1.15 ? 920.0 : 780.0);
+
+          if (splitSideBySide) {
+            final rightWidth =
+                (constraints.maxWidth - AppSpacing.lg * 2 - AppSpacing.lg * 2 - 1) *
+                (6 / 10);
+            return Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.md,
+              ),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(flex: 4, child: buildMuteCluster()),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.lg,
+                        vertical: AppSpacing.xs,
+                      ),
+                      child: SizedBox(
+                        width: 1,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: cs.outlineVariant.withValues(alpha: 0.45),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 6,
+                      child: buildAutoStopCluster(availableWidth: rightWidth),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          if (showMute && showAutoStop) {
+            final innerWidth = math.max(
+              0.0,
+              constraints.maxWidth - AppSpacing.lg * 2,
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.md,
+                  ),
+                  child: buildMuteCluster(),
+                ),
+                const CardRowDivider(),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.md,
+                  ),
+                  child: buildAutoStopCluster(availableWidth: innerWidth),
+                ),
+              ],
+            );
+          }
+
+          return Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.md,
+            ),
+            child: showAutoStop
+                ? buildAutoStopCluster(
+                    availableWidth: math.max(
+                      0.0,
+                      constraints.maxWidth - AppSpacing.lg * 2,
+                    ),
+                  )
+                : buildMuteCluster(),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildHeroSubtitle(
     BuildContext context, {
     required FfiAwaitingPair? awaitingPair,
@@ -972,19 +1309,26 @@ class _DashboardViewState extends State<DashboardView>
         final localName = snapshot.localDeviceName.trim();
         text = localName.isNotEmpty ? localName : null;
       }
-    } else if (_isUsbTransport) {
-      text = widget.activeUsbSerial ?? 'USB 直连';
-    } else if (_isStreaming) {
-      final peer = snapshot.peerName?.trim();
-      text = (peer != null && peer.isNotEmpty) ? peer : lastTarget?.name;
-    } else if (lastTarget case Lan(:final name)) {
-      text = name;
-    } else if (lastTarget case Usb(:final serial)) {
-      text = serial;
-    } else if (lastTarget is UsbLoopback) {
-      text = 'USB 直连';
+    } else if (_isUsbTransport ||
+        (!_isRunning && (lastTarget is Usb || lastTarget is UsbLoopback))) {
+      text = 'USB 连接';
     } else {
-      text = null;
+      final host = _isRunning && peerHost != null
+          ? peerHost
+          : (lastTarget is Lan ? lastTarget.host : null);
+      if (host != null && host.isNotEmpty) {
+        final port = _isRunning
+            ? parsePeerPort(snapshot.peerAddr) ?? lastTarget?.port
+            : lastTarget?.port;
+        final formattedHost = host.contains(':') ? '[$host]' : host;
+        final formattedAddr = (port != null && port != 19480)
+            ? '$formattedHost:$port'
+            : formattedHost;
+        final headline = _resolveSenderHeroHeadline(peerHost);
+        text = headline == formattedAddr ? null : formattedAddr;
+      } else {
+        text = null;
+      }
     }
 
     if (text == null || text.isEmpty) {
@@ -1087,20 +1431,35 @@ class _DashboardViewState extends State<DashboardView>
     );
   }
 
-  Widget _buildSenderHeroTarget(BuildContext context, String? peerHost) {
-    final cs = context.colorScheme;
+  String? _resolveSenderHeroHeadline(String? peerHost) {
     final target = widget.lastTarget;
     final usb =
         _isUsbTransport ||
         (!_isRunning && (target is Usb || target is UsbLoopback));
-    final title = usb
-        ? (_isUsbTransport
-              ? _activeUsbName ?? target?.name ?? 'USB 设备'
-              : target?.name)
-        : (_isRunning && peerHost != null
-              ? peerHost
-              : (target is Lan ? target.host : null));
-    if (title == null) {
+    if (usb) {
+      final name = _isUsbTransport
+          ? (_activeUsbName ?? target?.name ?? 'USB 设备')
+          : target?.name;
+      final trimmed = name?.trim();
+      return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    }
+    if (_isRunning) {
+      final peer = widget.snapshot.peerName?.trim();
+      if (peer != null && peer.isNotEmpty) return peer;
+      final targetName = target?.name.trim();
+      if (targetName != null && targetName.isNotEmpty) return targetName;
+      return peerHost;
+    }
+    final targetName = target?.name.trim();
+    if (targetName != null && targetName.isNotEmpty) return targetName;
+    if (target is Lan && target.host.isNotEmpty) return target.host;
+    return null;
+  }
+
+  Widget _buildSenderHeroTarget(BuildContext context, String? peerHost) {
+    final cs = context.colorScheme;
+    final headline = _resolveSenderHeroHeadline(peerHost);
+    if (headline == null) {
       return Text(
         '未选择设备',
         maxLines: 1,
@@ -1110,14 +1469,13 @@ class _DashboardViewState extends State<DashboardView>
             .copyWith(color: cs.onSurfaceVariant),
       );
     }
-    final port = _isRunning
-        ? parsePeerPort(widget.snapshot.peerAddr) ?? target?.port
-        : target?.port;
-    final host = !usb && title.contains(':') ? '[$title]' : title;
-    return _buildEndpointRichText(
-      context,
-      host: host,
-      port: !usb && port != null ? '$port' : null,
+    return Text(
+      headline,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: AppTextStyle.title1
+          .of(context, emphasized: true)
+          .copyWith(color: cs.onSurface, letterSpacing: -0.6),
     );
   }
 
@@ -1255,75 +1613,6 @@ class _DashboardViewState extends State<DashboardView>
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTrustedDevicesCard(
-    BuildContext context, {
-    required double minTarget,
-  }) {
-    final cs = context.colorScheme;
-    final trustedPeers = widget.trustedPeers;
-    return SectionCard(
-      info: const Info(label: '已信任设备', glyph: DriftlessGlyphs.shieldLock),
-      actions: [
-        if (trustedPeers.isNotEmpty)
-          DriftlessChip(
-            label: '${trustedPeers.length} 台',
-            tone: ChipTone.neutral,
-          ),
-      ],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (trustedPeers.isEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                0,
-                AppSpacing.lg,
-                AppSpacing.lg,
-              ),
-              child: Text(
-                '暂无已信任设备',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTextStyle.footnote
-                    .of(context)
-                    .copyWith(color: cs.onSurfaceVariant),
-              ),
-            )
-          else ...[
-            for (final (index, peer) in trustedPeers.indexed) ...[
-              if (index > 0) const CardRowDivider(),
-              ListRow(
-                title: Text(
-                  peer.name.isNotEmpty ? peer.name : '已信任设备',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  peer.fingerprint,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: DriftlessFormat.mono(
-                    AppTextStyle.caption1
-                        .of(context)
-                        .copyWith(color: cs.onSurfaceVariant),
-                  ),
-                ),
-                trailing: DriftlessChip(
-                  label: '移除',
-                  tone: ChipTone.error,
-                  tapTarget: Size(minTarget, minTarget),
-                  onPressed: () => widget.onRevokeTrustedPeer(peer),
-                ),
-              ),
-            ],
-            const SizedBox(height: AppSpacing.sm),
-          ],
         ],
       ),
     );
@@ -1484,7 +1773,7 @@ class _DashboardViewState extends State<DashboardView>
             ),
           if (showAndroidProjectionNote)
             Text(
-              '首次发送本机声音时系统会请求屏幕录制授权，仅用于采集音频，不会录屏。',
+              '首次发送本机声音时系统会请求屏幕录制授权，仅用于采集音频，不会录屏',
               style: AppTextStyle.caption1
                   .of(context)
                   .copyWith(color: cs.onSurfaceVariant, height: 1.4),
@@ -1577,7 +1866,6 @@ class _TelemetryCard extends StatefulWidget {
     required this.redundancyMode,
     required this.aaudioText,
     required this.columns,
-    this.usbStatusRow,
   });
 
   final bool isReceiving;
@@ -1591,7 +1879,6 @@ class _TelemetryCard extends StatefulWidget {
   final String redundancyMode;
   final String? aaudioText;
   final int columns;
-  final Widget? usbStatusRow;
 
   @override
   State<_TelemetryCard> createState() => _TelemetryCardState();
@@ -1641,7 +1928,7 @@ class _TelemetryCardState extends State<_TelemetryCard>
         skeletonWidth: 32,
       ),
       MetricTile(
-        label: '欠载',
+        label: '断音',
         value: underrunCount,
         valueColor: hasUnderrun ? cs.error : null,
         loading: widget.isSwitching,
@@ -1681,10 +1968,6 @@ class _TelemetryCardState extends State<_TelemetryCard>
             ),
             child: Column(spacing: AppSpacing.sm, children: rows),
           ),
-          if (widget.usbStatusRow case final usbRow?) ...[
-            const CardRowDivider(),
-            usbRow,
-          ],
           const CardRowDivider(),
           Semantics(
             button: true,
@@ -1926,9 +2209,9 @@ class _DeviceRow extends StatelessWidget {
     }
     final peer = entry.usbLoopbackPeer;
     if (peer != null && peer.fingerprint.isNotEmpty) {
-      return 'USB 直连 · ${peer.fingerprint}';
+      return 'USB 连接 · ${peer.fingerprint}';
     }
-    return 'USB 直连';
+    return 'USB 连接';
   }
 
   @override
@@ -2045,7 +2328,7 @@ class _DeviceRow extends StatelessWidget {
               const DriftlessChip(label: '同名新设备', tone: ChipTone.warning),
             if (isPreferred)
               const DriftlessChip(
-                label: '默认',
+                label: '优先',
                 glyph: DriftlessGlyphs.star,
                 glyphFilled: true,
                 tone: ChipTone.accent,

@@ -113,12 +113,13 @@ void main() {
       expect(find.byType(TonalButton), findsNothing);
       expect(find.byType(SectionCard), findsNWidgets(2));
       expect(find.byType(KeyValueRow), findsNothing);
-      expect(find.textContaining('MIT OR Apache-2.0'), findsOneWidget);
-      expect(find.textContaining('GPL-3.0'), findsOneWidget);
+      expect(find.textContaining('MIT OR Apache-2.0'), findsNothing);
+      expect(find.textContaining('GPL-3.0-only'), findsOneWidget);
+      expect(find.textContaining('prism_ui'), findsOneWidget);
 
       await tester.tap(find.text('检查更新'));
       await tester.pumpAndSettle();
-      expect(find.text('发现新版本 2.0.0'), findsOneWidget);
+      expect(find.text('发现新版本 v2.0.0'), findsOneWidget);
       expect(find.text('可更新'), findsOneWidget);
       expect(find.text('下载更新'), findsOneWidget);
       expect(find.byType(TonalButton), findsOneWidget);
@@ -143,14 +144,15 @@ void main() {
         AboutView(updates: controller, onInstallStarted: () {}),
       ),
     );
-    expect(find.text('开发版 0.0.0-dev'), findsOneWidget);
+    expect(find.text('开发版 v0.0.0-dev'), findsOneWidget);
 
     await controller.check();
     await tester.pump();
     expect(find.text('检查失败'), findsOneWidget);
     expect(find.text('无法连接 GitHub'), findsOneWidget);
-    expect(find.text('检查更新'), findsNWidgets(2));
-    expect(find.byType(TonalButton), findsOneWidget);
+    expect(find.text('点击重新检查更新'), findsOneWidget);
+    expect(find.text('检查更新'), findsOneWidget);
+    expect(find.byType(TonalButton), findsNothing);
     expect(
       find.descendant(
         of: find.byType(AboutView),
@@ -203,7 +205,7 @@ void main() {
 
       final downloadFuture = controller.download();
       await tester.pump();
-      expect(find.text('正在下载 2.0.0'), findsOneWidget);
+      expect(find.text('正在下载 v2.0.0'), findsOneWidget);
       expect(find.text('40%'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(find.text('取消下载'), findsOneWidget);
@@ -213,7 +215,7 @@ void main() {
       downloadCompleter.complete(File('Driftless-Setup-2.0.0.exe'));
       await downloadFuture;
       await tester.pump();
-      expect(find.text('已下载 2.0.0'), findsOneWidget);
+      expect(find.text('已下载 v2.0.0'), findsOneWidget);
       expect(find.text('待安装'), findsOneWidget);
       expect(find.text('立即安装'), findsOneWidget);
       expect(find.byType(TonalButton), findsOneWidget);
@@ -277,8 +279,9 @@ void main() {
         )
         .toList();
     // SectionCard headers already carry glyphs, so grouped rows only show
-    // trailing chevrons (no duplicated leading icon badges).
-    expect(navIcons, hasLength(3));
+    // trailing chevrons (no duplicated leading icon badges), including the
+    // interactive 检查更新 row.
+    expect(navIcons, hasLength(4));
     for (final icon in navIcons) {
       expect(icon.glyph, Glyphs.chevronForward);
       expect(icon.color, cs.onSurfaceVariant);

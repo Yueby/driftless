@@ -19,6 +19,9 @@ void main() {
     expect(store.launchAtStartup, isFalse);
     expect(store.pauseOnNoisy, isTrue);
     expect(store.multiDevicePolicy, 'reject_busy');
+    expect(store.stopOnAudioDeviceEnabled, isFalse);
+    expect(store.stopOnAudioDeviceMode, 'any');
+    expect(store.stopOnAudioDevices, isEmpty);
     expect(store.receiverPort.text, '19480');
     expect(store.targetBufferMs, 24.0);
     expect(store.adaptiveJitter, isTrue);
@@ -42,6 +45,18 @@ void main() {
       ..pauseOnNoisy = false
       ..preferredPeerPubkey = 'pk'
       ..multiDevicePolicy = 'preempt_trusted'
+      ..stopOnAudioDeviceEnabled = true
+      ..stopOnAudioDeviceMode = 'default_only'
+      ..stopOnAudioDevices = [
+        const FfiStoredAudioDevice(
+          deviceId: '{0.0.0.00000000}.{usb-dac}',
+          name: 'USB DAC Headphones',
+        ),
+        const FfiStoredAudioDevice(
+          deviceId: '{0.0.0.00000000}.{bt-wh}',
+          name: 'WH-1000XM5 Stereo',
+        ),
+      ]
       ..receiverPort.text = ' 20000 '
       ..targetBufferMs = 40
       ..adaptiveJitter = false
@@ -59,6 +74,9 @@ void main() {
     final ffi = source.toFfi(appearance);
     expect(ffi.deviceName, 'Desk');
     expect(ffi.receiverPort, 20000);
+    expect(ffi.stopOnAudioDeviceEnabled, isTrue);
+    expect(ffi.stopOnAudioDeviceMode, 'default_only');
+    expect(ffi.stopOnAudioDevices, hasLength(2));
     expect(ffi.themeMode, 'dark');
     expect(ffi.useSystemAccent, isFalse);
 
@@ -75,6 +93,18 @@ void main() {
     expect(target.pauseOnNoisy, isFalse);
     expect(target.preferredPeerPubkey, 'pk');
     expect(target.multiDevicePolicy, 'preempt_trusted');
+    expect(target.stopOnAudioDeviceEnabled, isTrue);
+    expect(target.stopOnAudioDeviceMode, 'default_only');
+    expect(target.stopOnAudioDevices, [
+      const FfiStoredAudioDevice(
+        deviceId: '{0.0.0.00000000}.{usb-dac}',
+        name: 'USB DAC Headphones',
+      ),
+      const FfiStoredAudioDevice(
+        deviceId: '{0.0.0.00000000}.{bt-wh}',
+        name: 'WH-1000XM5 Stereo',
+      ),
+    ]);
     expect(target.receiverPort.text, '20000');
     expect(target.targetBufferMs, 40);
     expect(target.adaptiveJitter, isFalse);
@@ -89,6 +119,7 @@ void main() {
     final source = SettingsStore()
       ..preferredPeerPubkey = ''
       ..multiDevicePolicy = ''
+      ..stopOnAudioDeviceMode = 'invalid_mode'
       ..receiverPort.text = 'abc'
       ..targetBufferMs = 0
       ..captureMode = ''
@@ -103,6 +134,7 @@ void main() {
     addTearDown(target.dispose);
     expect(target.preferredPeerPubkey, isNull);
     expect(target.multiDevicePolicy, 'reject_busy');
+    expect(target.stopOnAudioDeviceMode, 'any');
     expect(target.receiverPort.text, '19480');
     expect(target.targetBufferMs, 24.0);
     expect(target.captureMode, 'process_loopback');

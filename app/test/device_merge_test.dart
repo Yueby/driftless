@@ -318,18 +318,20 @@ void main() {
   });
 
   group('MergedDevice helpers & parsePeerPort', () {
-    test('USB target uses the merged port and the USB device name', () {
+    test('USB target preserves the merged port, public key and USB name', () {
       final usb = _usb('S1', model: 'Tablet model');
       final lan = _lan('Living room', host: '192.168.1.8', port: 19485);
       final merged = MergedDevice(usb: usb, lan: lan);
       final wired = merged.targetFor(DeviceTransportMode.usb, const {}) as Usb;
       expect(wired.port, 19485);
+      expect(wired.pubkeyB64, lan.pubkeyB64);
       expect(wired.name, 'Tablet model');
 
       final usbOnly = MergedDevice(
         usb: usb,
       ).targetFor(DeviceTransportMode.usb, const {'S1': 'Learned name'}) as Usb;
       expect(usbOnly.port, 19480);
+      expect(usbOnly.pubkeyB64, isNull);
       expect(usbOnly.name, 'Learned name');
     });
 

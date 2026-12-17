@@ -510,7 +510,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
           );
         }
         return Text(
-          '安装包已准备就绪，可以立即安装。',
+          '安装包已准备就绪，可以立即安装',
           style: AppTextStyle.footnote
               .of(context)
               .copyWith(color: cs.onSurfaceVariant),
@@ -520,7 +520,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
         final error = widget.updates.error?.trim();
         final message = error != null && error.isNotEmpty
             ? error
-            : '更新失败，请稍后重试。';
+            : '更新失败，请稍后重试';
         return Semantics(
           liveRegion: true,
           child: DecoratedBox(
@@ -563,7 +563,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
       case UpdateStage.upToDate:
       case UpdateStage.idle:
         return Text(
-          '当前已是最新版本。',
+          '当前已是最新版本',
           style: AppTextStyle.footnote
               .of(context)
               .copyWith(color: cs.onSurfaceVariant),

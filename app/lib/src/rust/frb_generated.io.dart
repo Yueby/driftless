@@ -34,6 +34,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FfiAppSettings dco_decode_box_autoadd_ffi_app_settings(dynamic raw);
 
   @protected
+  FfiAutoStopNotice dco_decode_box_autoadd_ffi_auto_stop_notice(dynamic raw);
+
+  @protected
   FfiAwaitingPair dco_decode_box_autoadd_ffi_awaiting_pair(dynamic raw);
 
   @protected
@@ -60,6 +63,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FfiAudioEndpoint dco_decode_ffi_audio_endpoint(dynamic raw);
 
   @protected
+  FfiAutoStopNotice dco_decode_ffi_auto_stop_notice(dynamic raw);
+
+  @protected
   FfiAwaitingPair dco_decode_ffi_awaiting_pair(dynamic raw);
 
   @protected
@@ -81,10 +87,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FfiPendingPair dco_decode_ffi_pending_pair(dynamic raw);
 
   @protected
+  FfiStoredAudioDevice dco_decode_ffi_stored_audio_device(dynamic raw);
+
+  @protected
   FfiTrustedPeer dco_decode_ffi_trusted_peer(dynamic raw);
 
   @protected
   FfiUsbDevice dco_decode_ffi_usb_device(dynamic raw);
+
+  @protected
+  FfiWatchableAudioEndpoint dco_decode_ffi_watchable_audio_endpoint(
+    dynamic raw,
+  );
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -98,10 +112,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<FfiStoredAudioDevice> dco_decode_list_ffi_stored_audio_device(
+    dynamic raw,
+  );
+
+  @protected
   List<FfiTrustedPeer> dco_decode_list_ffi_trusted_peer(dynamic raw);
 
   @protected
   List<FfiUsbDevice> dco_decode_list_ffi_usb_device(dynamic raw);
+
+  @protected
+  List<FfiWatchableAudioEndpoint> dco_decode_list_ffi_watchable_audio_endpoint(
+    dynamic raw,
+  );
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -111,6 +135,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  FfiAutoStopNotice? dco_decode_opt_box_autoadd_ffi_auto_stop_notice(
+    dynamic raw,
+  );
 
   @protected
   FfiAwaitingPair? dco_decode_opt_box_autoadd_ffi_awaiting_pair(dynamic raw);
@@ -158,6 +187,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FfiAutoStopNotice sse_decode_box_autoadd_ffi_auto_stop_notice(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FfiAwaitingPair sse_decode_box_autoadd_ffi_awaiting_pair(
     SseDeserializer deserializer,
   );
@@ -188,6 +222,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FfiAudioEndpoint sse_decode_ffi_audio_endpoint(SseDeserializer deserializer);
+
+  @protected
+  FfiAutoStopNotice sse_decode_ffi_auto_stop_notice(
+    SseDeserializer deserializer,
+  );
 
   @protected
   FfiAwaitingPair sse_decode_ffi_awaiting_pair(SseDeserializer deserializer);
@@ -221,10 +260,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FfiPendingPair sse_decode_ffi_pending_pair(SseDeserializer deserializer);
 
   @protected
+  FfiStoredAudioDevice sse_decode_ffi_stored_audio_device(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FfiTrustedPeer sse_decode_ffi_trusted_peer(SseDeserializer deserializer);
 
   @protected
   FfiUsbDevice sse_decode_ffi_usb_device(SseDeserializer deserializer);
+
+  @protected
+  FfiWatchableAudioEndpoint sse_decode_ffi_watchable_audio_endpoint(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -240,12 +289,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<FfiStoredAudioDevice> sse_decode_list_ffi_stored_audio_device(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<FfiTrustedPeer> sse_decode_list_ffi_trusted_peer(
     SseDeserializer deserializer,
   );
 
   @protected
   List<FfiUsbDevice> sse_decode_list_ffi_usb_device(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FfiWatchableAudioEndpoint> sse_decode_list_ffi_watchable_audio_endpoint(
     SseDeserializer deserializer,
   );
 
@@ -257,6 +316,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  FfiAutoStopNotice? sse_decode_opt_box_autoadd_ffi_auto_stop_notice(
+    SseDeserializer deserializer,
+  );
 
   @protected
   FfiAwaitingPair? sse_decode_opt_box_autoadd_ffi_awaiting_pair(
@@ -312,6 +376,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_ffi_auto_stop_notice(
+    FfiAutoStopNotice self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_ffi_awaiting_pair(
     FfiAwaitingPair self,
     SseSerializer serializer,
@@ -350,6 +420,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_ffi_audio_endpoint(
     FfiAudioEndpoint self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ffi_auto_stop_notice(
+    FfiAutoStopNotice self,
     SseSerializer serializer,
   );
 
@@ -396,6 +472,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_ffi_stored_audio_device(
+    FfiStoredAudioDevice self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_ffi_trusted_peer(
     FfiTrustedPeer self,
     SseSerializer serializer,
@@ -403,6 +485,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ffi_usb_device(FfiUsbDevice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ffi_watchable_audio_endpoint(
+    FfiWatchableAudioEndpoint self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
@@ -420,6 +508,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_ffi_stored_audio_device(
+    List<FfiStoredAudioDevice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_ffi_trusted_peer(
     List<FfiTrustedPeer> self,
     SseSerializer serializer,
@@ -428,6 +522,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_ffi_usb_device(
     List<FfiUsbDevice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_ffi_watchable_audio_endpoint(
+    List<FfiWatchableAudioEndpoint> self,
     SseSerializer serializer,
   );
 
@@ -442,6 +542,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_ffi_auto_stop_notice(
+    FfiAutoStopNotice? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_ffi_awaiting_pair(

@@ -138,7 +138,7 @@ class DiagnosticsView extends StatelessWidget {
         value: encryptionText,
         valueColor: snapshot.encrypted ? cs.success : null,
       ),
-      KeyValueRow(label: 'FRB 单例', value: instanceId.toString(), mono: true),
+      KeyValueRow(label: '引擎实例 ID', value: instanceId.toString(), mono: true),
       KeyValueRow(
         label: '局域网 IP',
         value: orderedIps.isEmpty ? '—' : '',
@@ -226,7 +226,7 @@ class DiagnosticsView extends StatelessWidget {
           info: const Info(label: '引擎与网络', glyph: DriftlessGlyphs.network),
           actions: [
             IconButton(
-              tooltip: '刷新网络与单例状态',
+              tooltip: '刷新网络与引擎状态',
               onPressed: onRefreshNetwork,
               iconSize: 18,
               style: ButtonStyle.from(
@@ -425,7 +425,7 @@ class DiagnosticsView extends StatelessWidget {
                       fillColor: SurfaceLevel.inset.colorOf(cs),
                       border: const AppInputBorder(
                         borderSide: BorderSide.none,
-                        borderRadius: AppRadius.sm,
+                        borderRadius: AppRadius.md,
                       ),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.md,

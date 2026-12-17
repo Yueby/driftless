@@ -200,7 +200,6 @@ void main() {
           onBufferPresetChanged: (_) {},
           onAdaptiveJitterChanged: (_) {},
           onToggleReceiver: () {},
-          onRevokeTrustedPeer: (_) {},
           onSelectDevice: (_, _) {},
           onRefreshDiscovery: () {},
           onToggleSender: () {},
@@ -290,6 +289,23 @@ void main() {
           .getSize(find.byType(HeroStatusBackdrop))
           .height;
       expect(streamingHeroHeight, closeTo(idleHeroHeight, 0.5));
+      // Hero headline displays target device name, and subtitle omits default :19480 port.
+      final heroFinder = find.byType(HeroStatusBackdrop);
+      expect(
+        find.descendant(of: heroFinder, matching: find.text('Xiaomi Pad')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: heroFinder, matching: find.text('192.168.31.168')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: heroFinder,
+          matching: find.text('192.168.31.168:19480'),
+        ),
+        findsNothing,
+      );
       expect(find.text('发送中'), findsOneWidget);
       // No duplicate secondary diagnostic chips in hero while details are collapsed.
       expect(find.text('48 kHz'), findsNothing);
@@ -373,7 +389,6 @@ void main() {
             onBufferPresetChanged: (_) {},
             onAdaptiveJitterChanged: (_) {},
             onToggleReceiver: () {},
-            onRevokeTrustedPeer: (_) {},
             onSelectDevice: (_, _) {},
             onRefreshDiscovery: () {},
             onToggleSender: () {},
@@ -384,16 +399,14 @@ void main() {
 
       expect(find.text('接收中'), findsOneWidget);
       expect(find.text('蓝牙输出（AirPods）延迟较高'), findsOneWidget);
-      // Verify touch target of 移除 chip >= 44
-      final revokePress = find
-          .ancestor(
-            of: find.text('移除'),
-            matching: find.byType(PressSurface),
-          )
-          .first;
-      final revokeSize = tester.getSize(revokePress);
-      expect(revokeSize.height, greaterThanOrEqualTo(44));
-      expect(revokeSize.width, greaterThanOrEqualTo(44));
+      // Trusted devices live in Settings -> 已信任设备管理, keeping Receive Dashboard focused.
+      expect(find.text('已信任设备'), findsNothing);
+      // Verify touch target of copy address button >= 44
+      final copyBtn = find.byTooltip('复制地址');
+      expect(copyBtn, findsOneWidget);
+      final copySize = tester.getSize(copyBtn);
+      expect(copySize.height, greaterThanOrEqualTo(44));
+      expect(copySize.width, greaterThanOrEqualTo(44));
     },
   );
 
@@ -441,7 +454,6 @@ void main() {
                 onBufferPresetChanged: (_) {},
                 onAdaptiveJitterChanged: (_) {},
                 onToggleReceiver: () {},
-                onRevokeTrustedPeer: (_) {},
                 onSelectDevice: (_, _) {},
                 onRefreshDiscovery: () {},
                 onToggleSender: () {},
@@ -598,7 +610,6 @@ void main() {
                                     onBufferPresetChanged: (_) {},
                                     onAdaptiveJitterChanged: (_) {},
                                     onToggleReceiver: () {},
-                                    onRevokeTrustedPeer: (_) {},
                                     onSelectDevice: (_, _) {},
                                     onRefreshDiscovery: () {},
                                     onToggleSender: () {},
@@ -699,7 +710,6 @@ void main() {
             onBufferPresetChanged: (_) {},
             onAdaptiveJitterChanged: (_) {},
             onToggleReceiver: () {},
-            onRevokeTrustedPeer: (_) {},
             onSelectDevice: (_, mode) => selectedModes.add(mode),
             onRefreshDiscovery: () {},
             onToggleSender: () {},
@@ -774,7 +784,6 @@ void main() {
               onBufferPresetChanged: (_) {},
               onAdaptiveJitterChanged: (_) {},
               onToggleReceiver: () {},
-              onRevokeTrustedPeer: (_) {},
               onSelectDevice: (_, _) {},
               onRefreshDiscovery: () {},
               onToggleSender: () {},
@@ -872,7 +881,6 @@ void main() {
           onBufferPresetChanged: (_) {},
           onAdaptiveJitterChanged: (_) {},
           onToggleReceiver: () {},
-          onRevokeTrustedPeer: (_) {},
           onSelectDevice: (_, _) {},
           onRefreshDiscovery: () {},
           onToggleSender: () {},
@@ -928,12 +936,29 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 200));
+        // Hero headline displays target device name, and subtitle omits default :19480 port.
+        final heroFinder = find.byType(HeroStatusBackdrop);
+        expect(
+          find.descendant(of: heroFinder, matching: find.text('Studio Peer')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: heroFinder, matching: find.text('192.168.31.168')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: heroFinder,
+            matching: find.text('192.168.31.168:19480'),
+          ),
+          findsNothing,
+        );
         expect(find.text('发送中'), findsOneWidget);
         expect(find.bySemanticsLabel('停止发送'), findsOneWidget);
         expect(find.text('输出延迟'), findsOneWidget);
         expect(find.text('已发包'), findsOneWidget);
         expect(find.text('丢包'), findsOneWidget);
-        expect(find.text('欠载'), findsOneWidget);
+        expect(find.text('断音'), findsOneWidget);
 
         await tester.tap(find.text('详情'));
         await tester.pump(const Duration(milliseconds: 250));
@@ -980,12 +1005,12 @@ void main() {
         expect(find.text('实时电平'), findsOneWidget);
         expect(find.text('缓冲'), findsOneWidget);
         expect(find.text('自适应抗抖动'), findsOneWidget);
-        expect(find.text('已信任设备'), findsOneWidget);
+        expect(find.text('已信任设备'), findsNothing);
         expect(find.text('链路遥测'), findsOneWidget);
         expect(find.text('输出延迟'), findsOneWidget);
         expect(find.text('已收包'), findsOneWidget);
         expect(find.text('丢包'), findsOneWidget);
-        expect(find.text('欠载'), findsOneWidget);
+        expect(find.text('断音'), findsOneWidget);
         expect(find.text('附近设备'), findsNothing);
 
         await tester.tap(find.text('详情'));
@@ -1056,7 +1081,6 @@ void main() {
             onBufferPresetChanged: (_) {},
             onAdaptiveJitterChanged: (_) {},
             onToggleReceiver: () {},
-            onRevokeTrustedPeer: (_) {},
             onSelectDevice: (entry, mode) => selected.add((entry, mode)),
             onRefreshDiscovery: () {},
             onToggleSender: () {},
@@ -1115,7 +1139,6 @@ void main() {
             onBufferPresetChanged: (_) {},
             onAdaptiveJitterChanged: (_) {},
             onToggleReceiver: () {},
-            onRevokeTrustedPeer: (_) {},
             onSelectDevice: (_, _) {},
             onRefreshDiscovery: () {},
             onToggleSender: () {},
@@ -1214,7 +1237,6 @@ void main() {
           onBufferPresetChanged: (_) {},
           onAdaptiveJitterChanged: (_) {},
           onToggleReceiver: () {},
-          onRevokeTrustedPeer: (_) {},
           onSelectDevice: (entry, mode) => selected.add((entry, mode)),
           onRefreshDiscovery: () {},
           onToggleSender: () {},
@@ -1244,7 +1266,7 @@ void main() {
 
       expect(probeCalls, greaterThanOrEqualTo(2));
       expect(find.text('Desk PC'), findsOneWidget);
-      expect(find.text('USB 直连 · 9988-7766'), findsOneWidget);
+      expect(find.text('USB 连接 · 9988-7766'), findsOneWidget);
       expect(find.byType(TransportModeSwitch), findsOneWidget);
       expect(find.text('有线'), findsNWidgets(2));
 
@@ -1275,7 +1297,20 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       final countWhileSending = probeCalls;
-      expect(find.text('USB'), findsAtLeastNWidgets(1));
+      expect(
+        find.descendant(
+          of: find.byType(HeroStatusBackdrop),
+          matching: find.text('有线'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(HeroStatusBackdrop),
+          matching: find.text('USB 连接'),
+        ),
+        findsOneWidget,
+      );
       await tester.pump(const Duration(seconds: 6));
       expect(probeCalls, countWhileSending);
 
@@ -1362,7 +1397,6 @@ void main() {
           onBufferPresetChanged: (_) {},
           onAdaptiveJitterChanged: (_) {},
           onToggleReceiver: () {},
-          onRevokeTrustedPeer: (_) {},
           onSelectDevice: (_, _) {},
           onRefreshDiscovery: () {},
           onToggleSender: () {},
@@ -1423,7 +1457,8 @@ void main() {
         findsOneWidget,
       );
 
-      // 5) ReceivingStreaming over USB: hero shows USB chip, no 局域网 chip, no transport selector
+      // 5) ReceivingStreaming over USB: hero shows 有线 chip, no 无线 chip, no transport selector
+      //    and USB status sits outside the 链路遥测 card.
       await tester.pumpWidget(
         buildWin(
           _snapshot(
@@ -1437,12 +1472,22 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 150));
-      expect(find.text('USB'), findsOneWidget);
-      expect(find.text('局域网'), findsNothing);
+      expect(find.text('有线'), findsOneWidget);
+      expect(find.text('无线'), findsNothing);
       expect(find.text('USB 已就绪 · 客厅设备'), findsOneWidget);
+      final telemetryCardFinder = find
+          .ancestor(of: find.text('链路遥测'), matching: find.byType(SectionCard))
+          .first;
+      expect(
+        find.descendant(
+          of: telemetryCardFinder,
+          matching: find.text('USB 已就绪 · 客厅设备'),
+        ),
+        findsNothing,
+      );
       expect(find.byType(TransportModeSwitch), findsNothing);
 
-      // 6) ReceivingStreaming over LAN: hero shows 局域网 chip, no USB chip
+      // 6) ReceivingStreaming over LAN: hero shows 无线 chip, no 有线 chip
       await tester.pumpWidget(
         buildWin(
           _snapshot(
@@ -1455,8 +1500,8 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 150));
-      expect(find.text('局域网'), findsOneWidget);
-      expect(find.text('USB'), findsNothing);
+      expect(find.text('无线'), findsOneWidget);
+      expect(find.text('有线'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1468,7 +1513,7 @@ void main() {
       addTearDown(portCtrl.dispose);
 
       const hintCopy =
-          '还没有设备连接。可能被 Windows 防火墙拦截，可以去「诊断」一键放行，或改用 USB 连接。';
+          '还没有设备连接，可能被 Windows 防火墙拦截，可去「诊断」一键放行或改用 USB 连接';
 
       var diagNavigations = 0;
 
@@ -1511,7 +1556,6 @@ void main() {
           onBufferPresetChanged: (_) {},
           onAdaptiveJitterChanged: (_) {},
           onToggleReceiver: () {},
-          onRevokeTrustedPeer: (_) {},
           onSelectDevice: (_, _) {},
           onRefreshDiscovery: () {},
           onToggleSender: () {},

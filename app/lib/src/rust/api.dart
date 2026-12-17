@@ -10,6 +10,21 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored because they are not marked as `pub`: `normalize_pairing_value`, `parse_capture_mode`, `parse_sample_format`, `start_framed_usb_sender`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`, `from`, `from`, `from`
 
+void setStopOnAudioDeviceEnabled({required bool enabled}) =>
+    RustLib.instance.api.crateApiSetStopOnAudioDeviceEnabled(enabled: enabled);
+
+void setStopOnAudioDeviceMode({required String mode}) =>
+    RustLib.instance.api.crateApiSetStopOnAudioDeviceMode(mode: mode);
+
+void setStopOnAudioDevices({required List<FfiStoredAudioDevice> devices}) =>
+    RustLib.instance.api.crateApiSetStopOnAudioDevices(devices: devices);
+
+String? activeAutoStopAudioDevice() =>
+    RustLib.instance.api.crateApiActiveAutoStopAudioDevice();
+
+Future<List<FfiWatchableAudioEndpoint>> listWatchableRenderEndpoints() =>
+    RustLib.instance.api.crateApiListWatchableRenderEndpoints();
+
 /// Uses flutter_rust_bridge's default worker pool for the COM call.
 Future<FfiFirewallStatus> checkFirewall() =>
     RustLib.instance.api.crateApiCheckFirewall();
@@ -157,6 +172,9 @@ Future<String> runAudioHardwareProbe({required bool tryExclusive}) => RustLib
     .crateApiRunAudioHardwareProbe(tryExclusive: tryExclusive);
 
 class FfiAppSettings {
+  final bool stopOnAudioDeviceEnabled;
+  final String stopOnAudioDeviceMode;
+  final List<FfiStoredAudioDevice> stopOnAudioDevices;
   final String deviceName;
   final String defaultRole;
   final bool autoEnterRole;
@@ -182,6 +200,9 @@ class FfiAppSettings {
   final String liquidGlassQuality;
 
   const FfiAppSettings({
+    this.stopOnAudioDeviceEnabled = false,
+    this.stopOnAudioDeviceMode = r"any",
+    this.stopOnAudioDevices = const [],
     required this.deviceName,
     required this.defaultRole,
     required this.autoEnterRole,
@@ -209,6 +230,9 @@ class FfiAppSettings {
 
   @override
   int get hashCode =>
+      stopOnAudioDeviceEnabled.hashCode ^
+      stopOnAudioDeviceMode.hashCode ^
+      stopOnAudioDevices.hashCode ^
       deviceName.hashCode ^
       defaultRole.hashCode ^
       autoEnterRole.hashCode ^
@@ -238,6 +262,9 @@ class FfiAppSettings {
       identical(this, other) ||
       other is FfiAppSettings &&
           runtimeType == other.runtimeType &&
+          stopOnAudioDeviceEnabled == other.stopOnAudioDeviceEnabled &&
+          stopOnAudioDeviceMode == other.stopOnAudioDeviceMode &&
+          stopOnAudioDevices == other.stopOnAudioDevices &&
           deviceName == other.deviceName &&
           defaultRole == other.defaultRole &&
           autoEnterRole == other.autoEnterRole &&
@@ -296,6 +323,30 @@ class FfiAudioEndpoint {
           isDefault == other.isDefault &&
           sampleRate == other.sampleRate &&
           channels == other.channels;
+}
+
+class FfiAutoStopNotice {
+  final BigInt seq;
+  final String reason;
+  final String deviceName;
+
+  const FfiAutoStopNotice({
+    required this.seq,
+    required this.reason,
+    required this.deviceName,
+  });
+
+  @override
+  int get hashCode => seq.hashCode ^ reason.hashCode ^ deviceName.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FfiAutoStopNotice &&
+          runtimeType == other.runtimeType &&
+          seq == other.seq &&
+          reason == other.reason &&
+          deviceName == other.deviceName;
 }
 
 class FfiAwaitingPair {
@@ -360,6 +411,8 @@ class FfiDiscoveredReceiver {
 }
 
 class FfiEngineSnapshot {
+  final bool stopOnAudioDeviceEnabled;
+  final FfiAutoStopNotice? lastAutoStop;
   final BigInt instanceId;
   final String state;
   final String platform;
@@ -427,6 +480,8 @@ class FfiEngineSnapshot {
   final bool isBluetoothRoute;
 
   const FfiEngineSnapshot({
+    this.stopOnAudioDeviceEnabled = false,
+    this.lastAutoStop,
     required this.instanceId,
     required this.state,
     required this.platform,
@@ -499,6 +554,8 @@ class FfiEngineSnapshot {
 
   @override
   int get hashCode =>
+      stopOnAudioDeviceEnabled.hashCode ^
+      lastAutoStop.hashCode ^
       instanceId.hashCode ^
       state.hashCode ^
       platform.hashCode ^
@@ -570,6 +627,8 @@ class FfiEngineSnapshot {
       identical(this, other) ||
       other is FfiEngineSnapshot &&
           runtimeType == other.runtimeType &&
+          stopOnAudioDeviceEnabled == other.stopOnAudioDeviceEnabled &&
+          lastAutoStop == other.lastAutoStop &&
           instanceId == other.instanceId &&
           state == other.state &&
           platform == other.platform &&
@@ -763,6 +822,24 @@ class FfiPendingPair {
           sasCode == other.sasCode;
 }
 
+class FfiStoredAudioDevice {
+  final String deviceId;
+  final String name;
+
+  const FfiStoredAudioDevice({required this.deviceId, required this.name});
+
+  @override
+  int get hashCode => deviceId.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FfiStoredAudioDevice &&
+          runtimeType == other.runtimeType &&
+          deviceId == other.deviceId &&
+          name == other.name;
+}
+
 class FfiTrustedPeer {
   final String pubkeyB64;
   final String fingerprint;
@@ -834,4 +911,39 @@ class FfiUsbDevice {
           state == other.state &&
           knownName == other.knownName &&
           lanIps == other.lanIps;
+}
+
+class FfiWatchableAudioEndpoint {
+  final String deviceId;
+  final String name;
+  final String state;
+  final bool isDefault;
+  final bool isHeadphoneHint;
+
+  const FfiWatchableAudioEndpoint({
+    required this.deviceId,
+    required this.name,
+    required this.state,
+    required this.isDefault,
+    required this.isHeadphoneHint,
+  });
+
+  @override
+  int get hashCode =>
+      deviceId.hashCode ^
+      name.hashCode ^
+      state.hashCode ^
+      isDefault.hashCode ^
+      isHeadphoneHint.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FfiWatchableAudioEndpoint &&
+          runtimeType == other.runtimeType &&
+          deviceId == other.deviceId &&
+          name == other.name &&
+          state == other.state &&
+          isDefault == other.isDefault &&
+          isHeadphoneHint == other.isHeadphoneHint;
 }

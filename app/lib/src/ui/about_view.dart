@@ -48,7 +48,7 @@ class AboutView extends StatelessWidget {
     final cs = context.colorScheme;
     final isDev = updates.current.preRelease == 'dev';
     final versionLabel = isDev
-        ? '开发版 ${updates.current}'
+        ? '开发版 v${updates.current}'
         : 'v${updates.current}';
     final surfaceLevel = context.raisedSurfaceLevel;
 
@@ -125,11 +125,12 @@ class AboutView extends StatelessWidget {
 
     final String? subtitle = switch (stage) {
       UpdateStage.available =>
-        release != null ? '发现新版本 ${release.version}' : null,
+        release != null ? '发现新版本 v${release.version}' : null,
       UpdateStage.downloading =>
-        release != null ? '正在下载 ${release.version}' : null,
+        release != null ? '正在下载 v${release.version}' : null,
       UpdateStage.downloaded =>
-        release != null ? '已下载 ${release.version}' : null,
+        release != null ? '已下载 v${release.version}' : null,
+      UpdateStage.failed => '点击重新检查更新',
       _ => null,
     };
 
@@ -192,7 +193,7 @@ class AboutView extends StatelessWidget {
             title: '检查更新',
             subtitle: subtitle,
             trailing: trailing,
-            showChevron: false,
+            showChevron: !busy,
             minHeight: minHeight,
             onPressed: busy ? null : updates.check,
           ),
@@ -297,50 +298,49 @@ class AboutView extends StatelessWidget {
                         ),
                       ),
                     ),
-                  Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.sm,
-                    children: [
-                      if (stage == UpdateStage.available)
-                        TonalButton(
-                          size: TonalButtonSize.bar,
-                          glyph: DriftlessGlyphs.download,
-                          label: '下载更新',
-                          onPressed: updates.download,
-                        ),
-                      if (stage == UpdateStage.downloading)
-                        // TonalButton hardcodes neutral raised surface fill;
-                        // keep errorContainer styling for destructive cancel.
-                        ElasticPress(
-                          child: FilledButton(
-                            onPressed: updates.cancelDownload,
-                            style: ButtonStyle.from(
-                              backgroundColor: cs.errorContainer,
-                              foregroundColor: cs.onErrorContainer,
-                              minimumSize: Size(0, TonalButtonSize.bar.button),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                              ),
-                            ),
-                            child: const Text('取消下载'),
+                  if (stage == UpdateStage.available ||
+                      stage == UpdateStage.downloading ||
+                      stage == UpdateStage.downloaded)
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: [
+                        if (stage == UpdateStage.available)
+                          TonalButton(
+                            size: TonalButtonSize.bar,
+                            glyph: DriftlessGlyphs.download,
+                            label: '下载更新',
+                            onPressed: updates.download,
                           ),
-                        ),
-                      if (stage == UpdateStage.downloaded)
-                        TonalButton(
-                          size: TonalButtonSize.bar,
-                          glyph: DriftlessGlyphs.download,
-                          label: '立即安装',
-                          onPressed: () => _install(context),
-                        ),
-                      if (stage == UpdateStage.failed)
-                        TonalButton(
-                          size: TonalButtonSize.bar,
-                          glyph: DriftlessGlyphs.refresh,
-                          label: '检查更新',
-                          onPressed: updates.check,
-                        ),
-                    ],
-                  ),
+                        if (stage == UpdateStage.downloading)
+                          // TonalButton hardcodes neutral raised surface fill;
+                          // keep errorContainer styling for destructive cancel.
+                          ElasticPress(
+                            child: FilledButton(
+                              onPressed: updates.cancelDownload,
+                              style: ButtonStyle.from(
+                                backgroundColor: cs.errorContainer,
+                                foregroundColor: cs.onErrorContainer,
+                                minimumSize: Size(
+                                  0,
+                                  TonalButtonSize.bar.button,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                ),
+                              ),
+                              child: const Text('取消下载'),
+                            ),
+                          ),
+                        if (stage == UpdateStage.downloaded)
+                          TonalButton(
+                            size: TonalButtonSize.bar,
+                            glyph: DriftlessGlyphs.download,
+                            label: '立即安装',
+                            onPressed: () => _install(context),
+                          ),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -406,13 +406,13 @@ class AboutView extends StatelessWidget {
               spacing: 2,
               children: [
                 Text(
-                  '开源许可 · Rust 核心 MIT OR Apache-2.0',
+                  '开源许可 · GPL-3.0-only',
                   style: AppTextStyle.caption1
                       .of(context)
                       .copyWith(color: cs.onSurfaceVariant),
                 ),
                 Text(
-                  'Flutter 应用 GPL-3.0（基于 prism_ui）',
+                  '界面基于 prism_ui（GPL-3.0）',
                   style: AppTextStyle.caption1
                       .of(context)
                       .copyWith(color: cs.onSurfaceVariant),

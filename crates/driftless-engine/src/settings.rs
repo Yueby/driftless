@@ -44,9 +44,43 @@ impl MultiDevicePolicy {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAudioDevice {
+    pub device_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioDeviceStopMode {
+    #[default]
+    Any,
+    DefaultOnly,
+}
+
+impl AudioDeviceStopMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::DefaultOnly => "default_only",
+        }
+    }
+
+    pub fn from_str_lossy(value: &str) -> Result<Self, String> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "any" => Ok(Self::Any),
+            "default_only" => Ok(Self::DefaultOnly),
+            _ => Err(format!("unknown audio device stop mode: {value}")),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    pub stop_on_audio_device_enabled: bool,
+    pub stop_on_audio_device_mode: AudioDeviceStopMode,
+    pub stop_on_audio_devices: Vec<StoredAudioDevice>,
     pub device_name: String,
     pub default_role: String,
     pub auto_enter_role: bool,
@@ -75,6 +109,9 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            stop_on_audio_device_enabled: false,
+            stop_on_audio_device_mode: AudioDeviceStopMode::Any,
+            stop_on_audio_devices: Vec::new(),
             device_name: String::new(),
             default_role: String::new(),
             auto_enter_role: false,
@@ -142,10 +179,21 @@ impl SettingsStore {
             });
         }
         self.settings = serde_json::from_value(json)?;
+        Self::sanitize_devices(&mut self.settings);
         Ok(())
     }
 
-    pub(crate) fn save(&mut self, next: AppSettings) -> io::Result<()> {
+    fn sanitize_devices(settings: &mut AppSettings) {
+        let mut seen = std::collections::HashSet::new();
+        settings.stop_on_audio_devices.retain_mut(|device| {
+            device.device_id = device.device_id.trim().to_owned();
+            device.name = device.name.trim().to_owned();
+            !device.device_id.is_empty() && seen.insert(device.device_id.clone())
+        });
+    }
+
+    pub(crate) fn save(&mut self, mut next: AppSettings) -> io::Result<()> {
+        Self::sanitize_devices(&mut next);
         if !matches!(next.default_role.as_str(), "" | "send" | "receive") {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -173,6 +221,52 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::fs;
+
+    #[test]
+    fn audio_device_settings_round_trip() {
+        let dir =
+            std::env::temp_dir().join(format!("driftless-device-settings-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        fs::write(&path, "{}").unwrap();
+        let mut store = SettingsStore::default();
+        store.load_from_dir(dir.clone()).unwrap();
+        assert_eq!(store.settings, AppSettings::default());
+        let raw = json!({
+            "stop_on_audio_device_enabled": true,
+            "stop_on_audio_device_mode": "default_only",
+            "stop_on_audio_devices": [
+                {"device_id":" B ", "name":" First "}, {"device_id":"B","name":"Duplicate"},
+                {"device_id":" ","name":"Invalid"}, {"device_id":"A","name":"Second"}
+            ]
+        });
+        fs::write(&path, raw.to_string()).unwrap();
+        store.load_from_dir(dir.clone()).unwrap();
+        let expected = store.settings.clone();
+        assert!(expected.stop_on_audio_device_enabled);
+        assert_eq!(
+            expected.stop_on_audio_device_mode,
+            AudioDeviceStopMode::DefaultOnly
+        );
+        assert_eq!(
+            expected.stop_on_audio_devices,
+            [
+                StoredAudioDevice {
+                    device_id: "B".into(),
+                    name: "First".into()
+                },
+                StoredAudioDevice {
+                    device_id: "A".into(),
+                    name: "Second".into()
+                },
+            ]
+        );
+        store.save(serde_json::from_value(raw).unwrap()).unwrap();
+        assert_eq!(store.settings, expected);
+        store.load_from_dir(dir.clone()).unwrap();
+        assert_eq!(store.settings, expected);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn loads_and_saves_role_settings() {

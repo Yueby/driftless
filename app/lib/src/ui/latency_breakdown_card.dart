@@ -93,13 +93,13 @@ class _LatencyBreakdownCardState extends State<LatencyBreakdownCard> {
         lower.contains('no trace') ||
         lower.contains('nothing recorded') ||
         lower.contains('not found')) {
-      return '暂无可导出的延迟记录，请先接收音频。';
+      return '暂无可导出的延迟记录，请先接收音频';
     }
     final cleaned = raw
         .replaceFirst(RegExp(r'^AnyhowException\((.*)\)$', dotAll: true), r'$1')
         .replaceFirst(RegExp(r'^Exception:\s*'), '')
         .trim();
-    return cleaned.isEmpty ? '导出延迟记录失败，请稍后重试。' : '导出失败：$cleaned';
+    return cleaned.isEmpty ? '导出延迟记录失败，请稍后重试' : '导出失败：$cleaned';
   }
 
   Future<void> _handleExport() async {

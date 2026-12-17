@@ -8,11 +8,11 @@ import 'package:driftless/src/ui/device_merge.dart';
 import 'package:driftless/src/ui/diagnostics_view.dart';
 import 'package:driftless/src/ui/firewall_card.dart';
 import 'package:driftless/src/ui/format.dart';
-import 'package:driftless/src/ui/glyphs.dart';
 import 'package:driftless/src/ui/l10n.dart';
 import 'package:driftless/src/ui/role_switch_bar.dart';
 import 'package:driftless/src/ui/settings_view.dart';
 import 'package:driftless/src/ui/transport_mode_switch.dart';
+import 'package:driftless/src/ui/trusted_peers_view.dart';
 import 'package:driftless/src/ui/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -188,8 +188,7 @@ void main() {
         isDefault: true,
       );
 
-      String? preferredToggled;
-      String? revoked;
+      var openTrustedPeersCount = 0;
       String? captureChanged;
       bool? muteChanged;
       String? defaultRoleChanged;
@@ -204,11 +203,11 @@ void main() {
         size: const Size(1280, 900),
         child: SettingsView(
           isAndroid: false,
+          activeRole: 'send',
           snapshot: _snapshot(
             state: streaming ? 'Sending' : 'Idle',
             redundancyActive: streaming,
           ),
-          localIps: const ['192.168.31.10'],
           busy: false,
           isReceiverRunning: false,
           isSenderRunning: streaming,
@@ -220,7 +219,6 @@ void main() {
           launchAtStartup: false,
           pauseOnNoisy: true,
           multiDevicePolicy: 'reject_busy',
-          preferredPeerPubkey: null,
           deviceNameController: nameCtrl,
           trustedPeers: [peer],
           discoveredReceivers: const [],
@@ -244,13 +242,11 @@ void main() {
           onPauseOnNoisyChanged: (_) {},
           onMultiDevicePolicyChanged: (_) {},
           onSaveDeviceName: () {},
-          onTogglePreferredPeer: (p) => preferredToggled = p.pubkeyB64,
-          onRevokeTrustedPeer: (p) => revoked = p.pubkeyB64,
+          onOpenTrustedPeers: () => openTrustedPeersCount++,
           onReceiverPortChanged: (_) {},
           onBufferPresetChanged: (_) {},
           onAdaptiveJitterChanged: (_) {},
           onTryExclusiveChanged: (_) {},
-          onRefreshIps: () {},
           onCaptureModeChanged: (m) => captureChanged = m,
           onDeviceChanged: (_) {},
           onRefreshEndpoints: () {},
@@ -270,24 +266,41 @@ void main() {
       await tester.pumpWidget(buildSettings(streaming: false));
       await tester.pump(const Duration(milliseconds: 200));
 
-      // Removed verbose copy & legacy locked tag
+      // Removed verbose copy, legacy locked tag, orphan cards, and redundant IP row
       expect(find.textContaining('留空将自动使用系统默认名称'), findsNothing);
       expect(find.textContaining('网络波动时自动交错重发保护帧'), findsNothing);
       expect(find.textContaining('推流时自动静音电脑扬声器'), findsNothing);
       expect(find.textContaining('关闭主窗口后隐藏至系统托盘'), findsNothing);
       expect(find.text('推流中已锁定'), findsNothing);
-      expect(find.text('仅系统内录生效'), findsNothing);
+      expect(find.text('桌面与托盘'), findsNothing);
+      expect(find.text('外观与工具'), findsNothing);
+      expect(find.text('局域网 IP'), findsNothing);
+      expect(find.text('默认缓冲档位'), findsNothing);
 
-      // Both role cards and shared device/trust controls appear on Windows
+      // Reorganized 4-group IA (5 SectionCards) with Windows Send ordered before Receive
+      expect(find.byType(SectionCard), findsNWidgets(5));
+      expect(find.text('常规与启动'), findsOneWidget);
+      expect(find.text('关闭窗口最小化到托盘'), findsOneWidget);
+      expect(find.text('本机与设备'), findsOneWidget);
       expect(find.text('本机名称'), findsOneWidget);
-      expect(find.text('接收端被占用时'), findsOneWidget);
+      expect(find.text('已信任设备管理'), findsOneWidget);
+      expect(find.text('1 台 · 在线 0 台'), findsOneWidget);
       expect(find.text('发送设置'), findsOneWidget);
       expect(find.text('接收设置'), findsOneWidget);
+      expect(find.text('接收端被占用时'), findsOneWidget);
       expect(find.text('监听端口'), findsOneWidget);
-      expect(find.text('默认缓冲档位'), findsOneWidget);
+      expect(find.text('目标缓冲'), findsOneWidget);
       expect(find.text('自适应抗抖动'), findsOneWidget);
-      expect(find.text('局域网 IP'), findsOneWidget);
-      expect(find.byTooltip('刷新局域网 IP'), findsOneWidget);
+      expect(find.text('延迟构成、防火墙与硬件探测'), findsOneWidget);
+      expect(find.text('关于与更新'), findsOneWidget);
+      // Active role (send) appears above inactive role (receive)
+      expect(
+        tester.getTopLeft(find.text('发送设置')).dy,
+        lessThan(tester.getTopLeft(find.text('接收设置')).dy),
+      );
+      // Dynamic 1-sentence capture mode description for process_loopback only
+      expect(find.text('仅采集其他程序的声音，支持发送时静音本机'), findsOneWidget);
+      expect(find.text('采集所选播放设备的全部声音输出'), findsNothing);
       // Android-only items stay hidden on Windows
       expect(find.text('AAudio 独占'), findsNothing);
       expect(find.text('断开耳机时自动停止'), findsNothing);
@@ -319,37 +332,38 @@ void main() {
       await tester.pump();
       expect(autoEnterChanged, isFalse);
 
-      // Trusted peer controls work and meet desktop >= 36 touch target
-      final defaultChip = find.text('设为默认');
-      final revokeChip = find.text('移除');
-      expect(defaultChip, findsOneWidget);
-      expect(revokeChip, findsOneWidget);
-      final defaultPress = find
-          .ancestor(of: defaultChip, matching: find.byType(PressSurface))
-          .first;
-      expect(tester.getSize(defaultPress).height, greaterThanOrEqualTo(36));
-
-      await tester.tap(defaultChip);
-      await tester.tap(revokeChip);
-      expect(preferredToggled, 'pk-pad');
-      expect(revoked, 'pk-pad');
+      // Trusted peers nav row opens dedicated TrustedPeersView sub-page
+      await tester.tap(find.text('已信任设备管理'));
+      await tester.pump();
+      expect(openTrustedPeersCount, 1);
 
       // Capture mode switching works while idle
       await tester.ensureVisible(find.text('声卡端点'));
       await tester.tap(find.text('声卡端点'));
       expect(captureChanged, 'endpoint_loopback');
 
-      // Non-process_loopback shows short non-obvious hint
+      // Non-process_loopback updates dynamic description AND disables「发送时自动静音本机」switch
+      muteChanged = null;
       await tester.pumpWidget(
         buildSettings(streaming: false, captureMode: 'endpoint_loopback'),
       );
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('仅系统内录生效'), findsOneWidget);
+      expect(find.text('采集所选播放设备的全部声音输出'), findsOneWidget);
+      expect(find.text('仅在「系统内录」模式下生效'), findsOneWidget);
+      final muteSwitchFinder = find.byWidgetPredicate(
+        (w) => w is Switch && w.semanticLabel == '发送时自动静音本机',
+      );
+      final muteSwitchDisabled = tester.widget<Switch>(muteSwitchFinder);
+      expect(muteSwitchDisabled.onChanged, isNull);
+      await tester.ensureVisible(muteSwitchFinder);
+      await tester.tap(muteSwitchFinder, warnIfMissed: false);
+      await tester.pump();
+      expect(muteChanged, isNull);
 
       // Streaming-locked state: no Opacity wrapper, calm muted hint, segmented controls locked
       captureChanged = null;
       await tester.pumpWidget(
-        buildSettings(streaming: true, captureMode: 'endpoint_loopback'),
+        buildSettings(streaming: true, captureMode: 'process_loopback'),
       );
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -367,11 +381,11 @@ void main() {
       );
 
       // Tapping locked capture mode does not trigger callback
-      await tester.ensureVisible(find.text('系统内录'));
-      await tester.tap(find.text('系统内录'));
+      await tester.ensureVisible(find.text('声卡端点'));
+      await tester.tap(find.text('声卡端点'));
       expect(captureChanged, isNull);
 
-      // Non-locked mute toggle still works while streaming
+      // Non-locked mute toggle still works while streaming under process_loopback
       await tester.ensureVisible(find.text('发送时自动静音本机'));
       await tester.tap(
         find.bySemanticsLabel('发送时自动静音本机'),
@@ -409,12 +423,12 @@ void main() {
           textScale: 1.35,
           child: SettingsView(
             isAndroid: true,
+            activeRole: 'receive',
             snapshot: _snapshot(
               state: 'ReceivingStreaming',
               platform: 'android',
               localDeviceName: 'Xiaomi Pad',
             ),
-            localIps: const ['192.168.31.168', '10.0.0.5'],
             busy: false,
             isReceiverRunning: true,
             isSenderRunning: false,
@@ -425,14 +439,13 @@ void main() {
             launchAtStartup: false,
             pauseOnNoisy: true,
             multiDevicePolicy: 'reject_busy',
-            preferredPeerPubkey: null,
             deviceNameController: nameCtrl,
             trustedPeers: [peer],
             discoveredReceivers: const [],
             receiverPortController: portCtrl,
             targetBufferMs: 24,
             adaptiveJitterEnabled: true,
-              receiverTryExclusive: true,
+            receiverTryExclusive: true,
             captureMode: 'process_loopback',
             sampleFormat: 's24',
             redundancyMode: 'auto',
@@ -448,13 +461,11 @@ void main() {
             onPauseOnNoisyChanged: (_) {},
             onMultiDevicePolicyChanged: (_) {},
             onSaveDeviceName: () {},
-            onTogglePreferredPeer: (_) {},
-            onRevokeTrustedPeer: (_) {},
+            onOpenTrustedPeers: () {},
             onReceiverPortChanged: (_) {},
             onBufferPresetChanged: (_) {},
             onAdaptiveJitterChanged: (_) {},
-              onTryExclusiveChanged: (_) {},
-            onRefreshIps: () {},
+            onTryExclusiveChanged: (_) {},
             onCaptureModeChanged: (_) {},
             onDeviceChanged: (_) {},
             onRefreshEndpoints: () {},
@@ -462,8 +473,8 @@ void main() {
             onRedundancyModeChanged: (_) {},
             onOpenAppearance: () {},
             onOpenDiagnostics: () {},
-          aboutSummary: 'v0.0.0-dev',
-          onOpenAbout: () {},
+            aboutSummary: 'v0.0.0-dev',
+            onOpenAbout: () {},
           ),
         ),
       );
@@ -475,55 +486,47 @@ void main() {
       expect(find.text('实时生效'), findsNothing);
       expect(find.text('断线自动重连'), findsOneWidget);
       expect(find.text('接收端被占用时'), findsOneWidget);
-      expect(find.text('设为默认'), findsOneWidget);
+      expect(find.text('已信任设备管理'), findsOneWidget);
       expect(find.text('发送设置'), findsOneWidget);
       expect(find.text('接收设置'), findsOneWidget);
+      // Android active role (receive) orders 接收设置 before 发送设置
+      expect(
+        tester.getTopLeft(find.text('接收设置')).dy,
+        lessThan(tester.getTopLeft(find.text('发送设置')).dy),
+      );
       expect(find.text('采集音源'), findsOneWidget);
       expect(find.text('本机声音'), findsOneWidget);
       expect(find.text('测试音'), findsOneWidget);
       expect(
-        find.text('发送本机声音时系统会请求屏幕录制授权，仅用于采集音频，不会录屏。'),
+        find.text('采集本机正在播放的声音，开始时需同意录屏授权（仅采集音频）'),
         findsOneWidget,
       );
       expect(find.text('传输格式'), findsOneWidget);
       expect(find.text('抗丢包冗余'), findsOneWidget);
-      expect(find.byTooltip('刷新局域网 IP'), findsOneWidget);
+      // Android diagnostics subtitle does not mention 防火墙
+      expect(find.text('延迟构成、硬件探测与 UDP 探针'), findsOneWidget);
+      expect(find.textContaining('防火墙'), findsNothing);
       // Windows-only items stay hidden on Android
+      expect(find.text('关闭窗口最小化到托盘'), findsNothing);
       expect(find.text('桌面与托盘'), findsNothing);
       expect(find.text('发送时自动静音本机'), findsNothing);
       expect(find.text('播放设备'), findsNothing);
-      expect(find.text('关于'), findsOneWidget);
+      expect(find.text('关于与更新'), findsOneWidget);
       expect(find.text('v0.0.0-dev'), findsOneWidget);
 
-      final revokePress = find
-          .ancestor(of: find.text('移除'), matching: find.byType(PressSurface))
+      final utilityCard = find
+          .ancestor(of: find.text('关于与更新'), matching: find.byType(SectionCard))
           .first;
-      expect(tester.getSize(revokePress).height, greaterThanOrEqualTo(44));
-      expect(tester.getSize(revokePress).width, greaterThanOrEqualTo(44));
-
-      final aboutCard = find
-          .ancestor(of: find.text('关于'), matching: find.byType(SectionCard))
-          .first;
-      expect(tester.getSize(aboutCard).height, greaterThanOrEqualTo(48));
-      final aboutNavRow = find.descendant(
-        of: aboutCard,
+      expect(tester.getSize(utilityCard).height, greaterThanOrEqualTo(48));
+      final utilityNavRows = find.descendant(
+        of: utilityCard,
         matching: find.byType(DriftlessNavRow),
       );
-      expect(aboutNavRow, findsOneWidget);
+      expect(utilityNavRows, findsNWidgets(3));
 
       final cs = tester.element(find.byType(SettingsView)).colorScheme;
-      final aboutInfoIcon = tester.widget<GlyphIcon>(
-        find.descendant(
-          of: aboutNavRow,
-          matching: find.byWidgetPredicate(
-            (w) => w is GlyphIcon && w.glyph == DriftlessGlyphs.info,
-          ),
-        ),
-      );
-      expect(aboutInfoIcon.color, cs.onSurfaceVariant);
-
-      // Grouped "外观与工具" nav rows omit leading badges (header already has one);
-      // standalone "关于" keeps its neutral info badge.
+      // 3 unified bottom nav rows (each has 1 leading glyph + 1 chevron = 6) +
+      // 1 已信任设备管理 nav row inside 本机与设备 (1 chevron) = 7 neutral icons.
       final allNavIcons = tester
           .widgetList<GlyphIcon>(
             find.descendant(
@@ -532,7 +535,7 @@ void main() {
             ),
           )
           .toList();
-      expect(allNavIcons, hasLength(4)); // 3 chevrons + 1 standalone info badge
+      expect(allNavIcons, hasLength(7));
       for (final icon in allNavIcons) {
         expect(icon.color, cs.onSurfaceVariant);
       }
@@ -546,7 +549,6 @@ void main() {
           child: SettingsView(
             isAndroid: true,
             snapshot: _snapshot(state: 'Idle', platform: 'android'),
-            localIps: const ['192.168.31.168'],
             busy: false,
             isReceiverRunning: false,
             isSenderRunning: false,
@@ -558,7 +560,6 @@ void main() {
             launchAtStartup: false,
             pauseOnNoisy: true,
             multiDevicePolicy: 'reject_busy',
-            preferredPeerPubkey: null,
             deviceNameController: nameCtrl,
             trustedPeers: [peer],
             discoveredReceivers: const [],
@@ -582,13 +583,11 @@ void main() {
             onPauseOnNoisyChanged: (_) {},
             onMultiDevicePolicyChanged: (_) {},
             onSaveDeviceName: () {},
-            onTogglePreferredPeer: (_) {},
-            onRevokeTrustedPeer: (_) {},
+            onOpenTrustedPeers: () {},
             onReceiverPortChanged: (_) {},
             onBufferPresetChanged: (_) {},
             onAdaptiveJitterChanged: (_) {},
             onTryExclusiveChanged: (_) {},
-            onRefreshIps: () {},
             onCaptureModeChanged: (_) {},
             onDeviceChanged: (_) {},
             onRefreshEndpoints: () {},
@@ -737,6 +736,8 @@ void main() {
       expect(find.byType(KeyValueRow), findsWidgets);
       expect(find.text('本机名称'), findsOneWidget);
       expect(find.text('本机指纹'), findsOneWidget);
+      expect(find.text('引擎实例 ID'), findsOneWidget);
+      expect(find.text('FRB 单例'), findsNothing);
       expect(find.text('局域网 IP'), findsOneWidget);
       expect(find.text('已收包'), findsOneWidget);
       expect(find.text('设备名称'), findsNothing);
@@ -1089,7 +1090,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(exportCalls, 2);
-      expect(find.text('暂无可导出的延迟记录，请先接收音频。'), findsOneWidget);
+      expect(find.text('暂无可导出的延迟记录，请先接收音频'), findsOneWidget);
 
       // 3) Unexpected error renders formatted error message
       exportHandler = () async => throw '磁盘空间不足';
@@ -1729,7 +1730,7 @@ void main() {
           verdict: 'blocked',
           profiles: const ['Private'],
           expectedPill: '已拦截',
-          expectedCopy: 'Driftless 被防火墙明确拦截，附近设备无法通过 Wi-Fi 连接',
+          expectedCopy: 'Driftless 被防火墙明确拦截，附近设备无法通过局域网连接',
           expectedChips: const ['专用'],
           showsFix: true,
           showsRemove: false,
@@ -2032,6 +2033,125 @@ void main() {
       expect(find.text('未放行'), findsOneWidget);
       expect(find.text('一键放行'), findsOneWidget);
       expect(find.text('移除放行规则'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'TrustedPeersView shows Windows priority toggle, hides it on Android, wraps cleanly at 390px @ 1.35x, and renders empty state',
+    (tester) async {
+      final peer = FfiTrustedPeer(
+        pubkeyB64: 'pk-pad',
+        fingerprint: '1122-3344',
+        name: 'Xiaomi Pad 6 Pro Very Long Device Name',
+        pairedAtEpochSecs: BigInt.zero,
+        lastSeenEpochSecs: BigInt.zero,
+      );
+      const online = FfiDiscoveredReceiver(
+        fullname: 'Pad._driftless._tcp.local.',
+        name: 'Xiaomi Pad 6 Pro Very Long Device Name',
+        host: '192.168.31.49',
+        port: 19480,
+        fingerprint: '1122-3344',
+        pubkeyB64: 'pk-pad',
+        trusted: true,
+      );
+
+      String? preferredToggled;
+      String? revoked;
+
+      // 1) Windows desktop: shows 设为优先 / 优先 + 移除, meets 36px touch targets
+      await tester.binding.setSurfaceSize(const Size(900, 700));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(900, 700),
+          child: TrustedPeersView(
+            isAndroid: false,
+            trustedPeers: [peer],
+            discoveredReceivers: const [online],
+            preferredPeerPubkey: null,
+            onTogglePreferredPeer: (p) => preferredToggled = p.pubkeyB64,
+            onRevokeTrustedPeer: (p) => revoked = p.pubkeyB64,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('设为优先'), findsOneWidget);
+      expect(find.text('设为默认'), findsNothing);
+      expect(find.text('1122-3344 · 在线'), findsOneWidget);
+      final prefPress = find
+          .ancestor(of: find.text('设为优先'), matching: find.byType(PressSurface))
+          .first;
+      expect(tester.getSize(prefPress).height, greaterThanOrEqualTo(36));
+
+      await tester.tap(find.text('设为优先'));
+      await tester.tap(find.text('移除'));
+      expect(preferredToggled, 'pk-pad');
+      expect(revoked, 'pk-pad');
+
+      // Preferred state renders「优先」chip cleanly and wraps at narrow 390px @ 1.35x
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(390, 844),
+          textScale: 1.35,
+          child: TrustedPeersView(
+            isAndroid: false,
+            trustedPeers: [peer],
+            discoveredReceivers: const [online],
+            preferredPeerPubkey: 'pk-pad',
+            onTogglePreferredPeer: (_) {},
+            onRevokeTrustedPeer: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('优先'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 2) Android: hides 设为优先 / 优先 completely, keeps 44dp 移除 touch target
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(390, 844),
+          textScale: 1.35,
+          child: TrustedPeersView(
+            isAndroid: true,
+            trustedPeers: [peer],
+            discoveredReceivers: const [],
+            preferredPeerPubkey: 'pk-pad',
+            onTogglePreferredPeer: (_) {},
+            onRevokeTrustedPeer: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('设为优先'), findsNothing);
+      expect(find.text('优先'), findsNothing);
+      final androidRevokePress = find
+          .ancestor(of: find.text('移除'), matching: find.byType(PressSurface))
+          .first;
+      expect(tester.getSize(androidRevokePress).height, greaterThanOrEqualTo(44));
+      expect(tester.getSize(androidRevokePress).width, greaterThanOrEqualTo(44));
+
+      // 3) Empty state
+      await tester.pumpWidget(
+        _wrap(
+          size: const Size(720, 700),
+          child: TrustedPeersView(
+            isAndroid: false,
+            trustedPeers: const [],
+            discoveredReceivers: const [],
+            preferredPeerPubkey: null,
+            onTogglePreferredPeer: (_) {},
+            onRevokeTrustedPeer: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('暂无已信任设备'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
